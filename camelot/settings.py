@@ -1,0 +1,108 @@
+"""All tunable numbers live here so balancing never means digging through game logic."""
+
+SCREEN_W, SCREEN_H = 1280, 720
+WORLD_W, WORLD_H = 2600, 2000
+FPS = 60
+
+TOP_BAR = 34
+BOTTOM_BAR = 74
+SIDE_PANEL = 230
+
+DAY_LEN = 110.0      # seconds of daylight
+NIGHT_LEN = 40.0    # minimum seconds of night (raids must also be cleared)
+
+RESOURCES = ("wood", "stone", "food", "gold")
+START_RESOURCES = dict(wood=0, stone=0, food=10, gold=0)
+
+# ---- Settlement tiers -------------------------------------------------------
+TIERS = [
+    dict(name="Camp",       radius=260, housing=2,  pop=0,  hall_hp=400,  cost={}),
+    dict(name="Township",   radius=360, housing=4,  pop=4,  hall_hp=700,  cost=dict(wood=60, stone=15, food=20)),
+    dict(name="Village",    radius=460, housing=6,  pop=9,  hall_hp=1100, cost=dict(wood=220, stone=100, food=80, gold=40)),
+    dict(name="Town",       radius=560, housing=8,  pop=15, hall_hp=1600, cost=dict(wood=380, stone=260, food=150, gold=120)),
+    dict(name="Stronghold", radius=660, housing=10, pop=22, hall_hp=2400, cost=dict(wood=550, stone=520, food=220, gold=260)),
+    dict(name="Castle",     radius=760, housing=14, pop=30, hall_hp=3500, cost=dict(wood=800, stone=900, food=300, gold=500)),
+]
+
+# ---- Buildings ---------------------------------------------------------------
+# key: hotkey number. tier: settlement tier needed to unlock.
+BUILDINGS = {
+    "hut":        dict(name="Hut",        key=1, size=(46, 40), cost=dict(wood=15),                     hp=150, tier=0, housing=3,
+                       color=(150, 110, 70), desc="Houses 3 settlers"),
+    "farm":       dict(name="Farm",       key=2, size=(84, 60), cost=dict(wood=20),                     hp=120, tier=0, workers=2,
+                       color=(170, 150, 60), desc="2 farmers grow food"),
+    "palisade":   dict(name="Palisade",   key=3, size=(28, 28), cost=dict(wood=4),                      hp=220, tier=0, wall=True,
+                       color=(120, 85, 50), desc="Wooden wall. Drag to paint"),
+    "tower":      dict(name="Tower", key=4, size=(36, 36), cost=dict(wood=40, stone=20),           hp=320, tier=1,
+                       color=(110, 100, 90), range=270, damage=14, rate=1.1, desc="Shoots raiders"),
+    "storehouse": dict(name="Storehouse", key=5, size=(56, 44), cost=dict(wood=40, stone=10),           hp=200, tier=1,
+                       color=(130, 95, 60), desc="Drop-off point for gatherers"),
+    "tavern":     dict(name="Tavern",     key=6, size=(60, 48), cost=dict(wood=70, stone=30, gold=10),  hp=200, tier=1,
+                       color=(160, 80, 50), desc="Word spreads: settlers arrive faster"),
+    "barracks":   dict(name="Barracks",   key=7, size=(72, 50), cost=dict(wood=80, stone=40, gold=20),  hp=300, tier=2,
+                       color=(120, 60, 60), desc="+4 guard slots, tougher guards"),
+    "market":     dict(name="Market",     key=8, size=(64, 50), cost=dict(wood=60, stone=30),           hp=200, tier=2,
+                       color=(180, 140, 40), desc="+1 gold per settler each dawn"),
+    "stonewall":  dict(name="Stone Wall", key=9, size=(28, 28), cost=dict(stone=6),                     hp=700, tier=3, wall=True,
+                       color=(140, 140, 150), desc="Strong wall. Drag to paint"),
+}
+WALL_GRID = 28
+
+# ---- People ------------------------------------------------------------------
+JOBS = ("woodcutter", "mason", "farmer", "guard")
+JOB_COLORS = dict(idle=(220, 220, 200), woodcutter=(90, 170, 70), mason=(150, 150, 170),
+                  farmer=(230, 200, 80), guard=(70, 120, 220))
+JOB_RESOURCE = dict(woodcutter="wood", mason="stone", farmer="food")
+GATHER_TIME = dict(wood=0.7, stone=0.9, food=0.6)   # seconds per unit
+CARRY = 5
+FARM_TIME = 5.0            # seconds per food per farmer
+SETTLER_SPEED = 95
+SETTLER_HP = 40
+GUARD_HP = 90
+GUARD_DAMAGE = 10
+GUARD_COOLDOWN = 0.8
+GUARD_BASE_SLOTS = 2
+BARRACKS_SLOTS = 4
+BARRACKS_BONUS = 1.5
+FOOD_PER_SETTLER = 2       # eaten each dawn
+TAX_PER_SETTLER = 1        # gold each dawn
+
+LEADER_SPEED = 190
+LEADER_HP = 140
+LEADER_DAMAGE = 22
+LEADER_COOLDOWN = 0.45
+LEADER_GATHER_TIME = 0.45
+LEADER_RESPAWN = 10.0
+
+ARRIVAL_BASE = 40.0        # seconds between arrivals before bonuses
+ARRIVAL_MIN = 10.0
+
+# ---- Resource nodes ------------------------------------------------------------
+NODE_SPECS = {
+    "tree":  dict(resource="wood",  amount=30, radius=16),
+    "rock":  dict(resource="stone", amount=45, radius=18),
+    "berry": dict(resource="food",  amount=12, radius=11, regrow=7.0),
+}
+
+# ---- Enemies -----------------------------------------------------------------
+ENEMIES = {
+    "looter":  dict(name="Looter",      hp=30,  damage=4,  speed=75, cooldown=1.0, radius=9,  cost=2,  color=(150, 120, 90)),
+    "rebel":   dict(name="Rebel",       hp=50,  damage=7,  speed=70, cooldown=1.0, radius=10, cost=3,  color=(170, 70, 60)),
+    "raider":  dict(name="Warband",     hp=90,  damage=12, speed=80, cooldown=0.9, radius=11, cost=5,  color=(120, 40, 40)),
+    "soldier": dict(name="Man-at-arms", hp=140, damage=16, speed=65, cooldown=1.0, radius=11, cost=7,  color=(90, 90, 110)),
+    "knight":  dict(name="Knight",      hp=260, damage=25, speed=95, cooldown=1.1, radius=13, cost=12, color=(60, 60, 80)),
+}
+RAID_STAGES = [
+    dict(title="Looters",       pool=["looter"]),
+    dict(title="Rebels",        pool=["looter", "rebel"]),
+    dict(title="A warband",     pool=["rebel", "raider"]),
+    dict(title="An army",       pool=["raider", "soldier"]),
+    dict(title="The royal army", pool=["soldier", "knight"]),
+]
+FIRST_RAID_NIGHT = 2
+
+SETTLER_NAMES = (
+    "Alda Ashby Bennet Brom Cedric Cora Dunstan Edith Elric Elsa Emma Finn Gareth Gwen Hal Hilda Ivo "
+    "Joan Kay Leofric Lyra Mabel Merrin Nell Osric Percy Quinn Rowan Sabine Tamsin Ulric Wat Wynn Yara "
+    "Agnes Bors Ector Isolde Lamorak Lionel Lynet Maud Orla Piers Rhys Tristan Una Wulf"
+).split()

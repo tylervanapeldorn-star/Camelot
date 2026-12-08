@@ -1,0 +1,65 @@
+"""Headless balance check: a simple bot plays the game and we print how it went.
+Usage: python selftest.py [seconds] [seed]"""
+import sys
+from camelot import settings as S
+from camelot.sim import World
+
+def bot(w):
+    # keep a sensible job mix
+    pop = w.pop
+    w.quota["woodcutter"] = max(1, pop // 3)
+    w.quota["farmer"] = min(2 * w.count("farm"), pop // 3)
+    w.quota["mason"] = pop // 5 if w.tier >= 0 else 0
+    w.quota["guard"] = min(w.guard_slots, pop // 3)
+    cx, cy = w.hall.x, w.hall.y
+    import math
+    n = len(w.buildings)
+    def spot(i, r):
+        a = i * 2.4
+        return cx + math.cos(a) * r, cy + math.sin(a) * r
+    want = []
+    if w.pop >= w.housing - 1:
+        want.append("hut")
+    if w.count("farm") < max(1, w.pop // 4):
+        want.append("farm")
+    if w.tier >= 1 and w.count("tower") < 2 + 2 * w.tier:
+        want.append("tower")
+    if w.tier >= 1 and w.count("tavern") < 2:
+        want.append("tavern")
+    if w.tier >= 1 and w.count("storehouse") < 1:
+        want.append("storehouse")
+    if w.tier >= 2 and w.count("barracks") < 1:
+        want.append("barracks")
+    if w.tier >= 2 and w.count("market") < 1:
+        want.append("market")
+    for k in want:
+        for i in range(60):
+            x, y = spot(n * 7 + i, 90 + (i % 10) * 18 + 20 * w.tier)
+            if not w.placement_error(k, x, y):
+                w.build(k, x, y)
+                break
+    if not w.upgrade_error():
+        w.upgrade()
+    # leader helps gather when idle
+    return (0, 0)
+
+def main():
+    secs = float(sys.argv[1]) if len(sys.argv) > 1 else 1500
+    seed = int(sys.argv[2]) if len(sys.argv) > 2 else 1
+    w = World(seed)
+    dt = 1 / 30
+    t = 0
+    nxt = 0
+    while t < secs and w.state == "playing":
+        if t >= nxt:
+            bot(w)
+            nxt += 2
+        # leader auto-gather near hall: teleport-free simple behaviour (stand still, fight)
+        w.update(dt, (0, 0), False)
+        t += dt
+        if int(t) % 120 == 0 and abs(t - round(t)) < dt:
+            print(f"t={int(t):5d} day={w.day:2d} {S.TIERS[w.tier]['name']:10s} pop={w.pop:2d}/{w.housing:2d} "
+                  f"res={w.res} enemies={len(w.enemies)} hallhp={int(w.hall.hp)}")
+    print("RESULT:", w.state, "day", w.day, "tier", S.TIERS[w.tier]["name"], "stats", w.stats)
+
+main()

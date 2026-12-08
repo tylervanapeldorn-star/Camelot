@@ -1,0 +1,765 @@
+"""Headless simulation. No pygame in here, so it can be tested and balanced without a window."""
+import math
+import random
+
+from . import settings as S
+
+
+def dist(ax, ay, bx, by):
+    return math.hypot(ax - bx, ay - by)
+
+
+def rect_circle_dist(rect, x, y):
+    """Distance from a point to the nearest edge of a rect (0 if inside)."""
+    cx = max(rect[0], min(x, rect[0] + rect[2]))
+    cy = max(rect[1], min(y, rect[1] + rect[3]))
+    return dist(cx, cy, x, y)
+
+
+class Building:
+    def __init__(self, kind, x, y, hp=None):
+        spec = S.BUILDINGS.get(kind)
+        self.kind = kind
+        self.x, self.y = x, y
+        self.w, self.h = spec["size"] if spec else (96, 80)
+        self.max_hp = hp if hp is not None else spec["hp"]
+        self.hp = self.max_hp
+        self.cooldown = 0.0
+        self.workers = []   # farm: assigned farmers
+
+    @property
+    def rect(self):
+        return (self.x - self.w / 2, self.y - self.h / 2, self.w, self.h)
+
+    @property
+    def is_wall(self):
+        return bool(S.BUILDINGS.get(self.kind, {}).get("wall"))
+
+
+class Node:
+    def __init__(self, kind, x, y):
+        spec = S.NODE_SPECS[kind]
+        self.kind, self.x, self.y = kind, x, y
+        self.resource = spec["resource"]
+        self.max_amount = spec["amount"]
+        self.amount = spec["amount"]
+        self.radius = spec["radius"]
+        self.regrow = 0.0
+
+    @property
+    def alive(self):
+        return self.amount > 0
+
+
+class Settler:
+    def __init__(self, x, y, name):
+        self.x, self.y = x, y
+        self.name = name
+        self.job = "idle"
+        self.hp = S.SETTLER_HP
+        self.max_hp = S.SETTLER_HP
+        self.carry = 0
+        self.carry_res = None
+        self.timer = 0.0
+        self.target = None
+        self.hidden = False
+        self.cooldown = 0.0
+        self.wander = (x, y)
+        self.post_angle = random.random() * math.tau
+        self.flip = 0
+
+    @property
+    def alive(self):
+        return self.hp > 0
+
+
+class Leader:
+    def __init__(self, x, y):
+        self.x, self.y = x, y
+        self.hp = S.LEADER_HP
+        self.max_hp = S.LEADER_HP
+        self.cooldown = 0.0
+        self.gather_t = 0.0
+        self.respawn = 0.0
+        self.facing = 0.0
+
+    @property
+    def alive(self):
+        return self.hp > 0
+
+
+class Enemy:
+    def __init__(self, kind, x, y, scale=1.0):
+        spec = S.ENEMIES[kind]
+        self.kind = kind
+        self.x, self.y = x, y
+        self.max_hp = int(spec["hp"] * scale)
+        self.hp = self.max_hp
+        self.damage = spec["damage"] * scale
+        self.speed = spec["speed"]
+        self.radius = spec["radius"]
+        self.cooldown = random.random()
+        self.target = None
+        self.retarget = 0.0
+
+    @property
+    def alive(self):
+        return self.hp > 0
+
+
+class World:
+    def __init__(self, seed=None):
+        self.rng = random.Random(seed)
+        random.seed(seed)
+        cx, cy = S.WORLD_W / 2, S.WORLD_H / 2
+        self.hall = Building("hall", cx, cy, hp=S.TIERS[0]["hall_hp"])
+        self.buildings = [self.hall]
+        self.settlers, self.enemies, self.nodes = [], [], []
+        self.leader = Leader(cx, cy + 90)
+        self.res = dict(S.START_RESOURCES)
+        self.tier = 0
+        self.quota = dict(woodcutter=1, mason=0, farmer=0, guard=0)
+        self.time = 0.0
+        self.phase = "day"
+        self.phase_t = 0.0
+        self.day = 1
+        self.night = 0
+        self.arrival_t = 6.0
+        self.assign_t = 0.0
+        self.spawn_queue = []
+        self.spawn_t = 0.0
+        self.raid_info = None      # dict(title, count, angle) while a raid is live
+        self.log = []              # (time, text, kind)
+        self.effects = []          # dict(kind, ...) short-lived visuals
+        self.state = "playing"     # playing | won | lost
+        self.stats = dict(kills=0, raids=0, settlers=0, lost=0)
+        self.name_pool = list(S.SETTLER_NAMES)
+        self.rng.shuffle(self.name_pool)
+        self._gen_nodes()
+        self.say("You arrive with nothing. Gather wood with SPACE near trees.", "info")
+
+    # ------------------------------------------------------------ world gen
+    def _gen_nodes(self):
+        cx, cy = self.hall.x, self.hall.y
+        def scatter(kind, n, rmin, rmax):
+            for _ in range(n):
+                for _ in range(40):
+                    a = self.rng.random() * math.tau
+                    r = self.rng.uniform(rmin, rmax)
+                    x, y = cx + math.cos(a) * r, cy + math.sin(a) * r
+                    if 40 < x < S.WORLD_W - 40 and 40 < y < S.WORLD_H - 40:
+                        self.nodes.append(Node(kind, x, y))
+                        break
+        scatter("berry", 7, 110, 230)
+        scatter("tree", 26, 110, 420)
+        scatter("tree", 80, 300, 950)
+        scatter("rock", 8, 200, 450)
+        scatter("rock", 26, 400, 950)
+        scatter("berry", 14, 350, 900)
+
+    # ------------------------------------------------------------ helpers
+    def say(self, text, kind="info"):
+        self.log.append((self.time, text, kind))
+        self.log = self.log[-40:]
+
+    def fx(self, kind, **kw):
+        kw.update(kind=kind, ttl=kw.get("ttl", 0.35), t=0.0)
+        self.effects.append(kw)
+
+    @property
+    def tier_spec(self):
+        return S.TIERS[self.tier]
+
+    @property
+    def radius(self):
+        return self.tier_spec["radius"]
+
+    def count(self, kind):
+        return sum(1 for b in self.buildings if b.kind == kind)
+
+    @property
+    def housing(self):
+        return self.tier_spec["housing"] + 3 * self.count("hut")
+
+    @property
+    def pop(self):
+        return len(self.settlers)
+
+    @property
+    def guard_slots(self):
+        return S.GUARD_BASE_SLOTS + S.BARRACKS_SLOTS * self.count("barracks") + 2 * self.tier
+
+    def can_afford(self, cost):
+        return all(self.res[k] >= v for k, v in cost.items())
+
+    def pay(self, cost):
+        for k, v in cost.items():
+            self.res[k] -= v
+
+    def dropoffs(self):
+        return [b for b in self.buildings if b.kind in ("hall", "storehouse")]
+
+    def nearest_dropoff(self, x, y):
+        return min(self.dropoffs(), key=lambda b: dist(x, y, b.x, b.y))
+
+    def nearest_node(self, x, y, resource, maxd=1e9):
+        best, bd = None, maxd
+        for n in self.nodes:
+            if n.resource == resource and n.alive:
+                d = dist(x, y, n.x, n.y)
+                if d < bd:
+                    best, bd = n, d
+        return best
+
+    def nearest_enemy(self, x, y, maxd):
+        best, bd = None, maxd
+        for e in self.enemies:
+            d = dist(x, y, e.x, e.y)
+            if e.alive and d < bd:
+                best, bd = e, d
+        return best
+
+    # ------------------------------------------------------------ building
+    def placement_error(self, kind, x, y):
+        spec = S.BUILDINGS[kind]
+        if spec["tier"] > self.tier:
+            return "Needs " + S.TIERS[spec["tier"]]["name"]
+        if not self.can_afford(spec["cost"]):
+            return "Not enough resources"
+        if dist(x, y, self.hall.x, self.hall.y) > self.radius:
+            return "Too far from the hall"
+        w, h = spec["size"]
+        rect = (x - w / 2, y - h / 2, w, h)
+        for b in self.buildings:
+            br = b.rect
+            if (rect[0] < br[0] + br[2] and rect[0] + rect[2] > br[0] and
+                    rect[1] < br[1] + br[3] and rect[1] + rect[3] > br[1]):
+                return "Blocked"
+        for n in self.nodes:
+            if n.alive and rect_circle_dist(rect, n.x, n.y) < n.radius:
+                return "Blocked by resource"
+        return None
+
+    def snap(self, kind, x, y):
+        if S.BUILDINGS[kind].get("wall"):
+            g = S.WALL_GRID
+            return round(x / g) * g, round(y / g) * g
+        return x, y
+
+    def build(self, kind, x, y):
+        x, y = self.snap(kind, x, y)
+        err = self.placement_error(kind, x, y)
+        if err:
+            return err
+        self.pay(S.BUILDINGS[kind]["cost"])
+        self.buildings.append(Building(kind, x, y))
+        self.fx("puff", x=x, y=y)
+        if kind == "hut":
+            self.say("A hut goes up. Room for 3 more settlers.")
+        return None
+
+    def demolish(self, b):
+        if b is self.hall or b not in self.buildings:
+            return
+        cost = S.BUILDINGS[b.kind]["cost"]
+        for k, v in cost.items():
+            self.res[k] += v // 2
+        self.remove_building(b)
+
+    def remove_building(self, b):
+        if b in self.buildings:
+            self.buildings.remove(b)
+        for s in self.settlers:
+            if s.target is b:
+                s.target = None
+        self.fx("puff", x=b.x, y=b.y)
+
+    def building_at(self, x, y):
+        for b in reversed(self.buildings):
+            r = b.rect
+            if r[0] <= x <= r[0] + r[2] and r[1] <= y <= r[1] + r[3]:
+                return b
+        return None
+
+    def upgrade_cost(self):
+        if self.tier + 1 >= len(S.TIERS):
+            return None
+        return S.TIERS[self.tier + 1]["cost"]
+
+    def upgrade_error(self):
+        nxt = self.upgrade_cost()
+        if nxt is None:
+            return "Already a castle"
+        spec = S.TIERS[self.tier + 1]
+        if self.pop < spec["pop"]:
+            return f"Needs {spec['pop']} settlers"
+        if not self.can_afford(nxt):
+            return "Not enough resources"
+        return None
+
+    def upgrade(self):
+        err = self.upgrade_error()
+        if err:
+            return err
+        self.pay(self.upgrade_cost())
+        self.tier += 1
+        spec = self.tier_spec
+        self.hall.max_hp = spec["hall_hp"]
+        self.hall.hp = spec["hall_hp"]
+        self.hall.w, self.hall.h = 96 + 14 * self.tier, 80 + 12 * self.tier
+        self.say(f"Your settlement is now a {spec['name']}!", "good")
+        self.fx("ring", x=self.hall.x, y=self.hall.y, r=spec["radius"], ttl=1.2)
+        return None
+
+    def set_quota(self, job, delta):
+        cap = self.guard_slots if job == "guard" else 99
+        self.quota[job] = max(0, min(cap, self.quota[job] + delta))
+        self.assign_t = 0
+
+    # ------------------------------------------------------------ people
+    def add_settler(self, x, y):
+        name = self.name_pool.pop() if self.name_pool else "Villager"
+        if not self.name_pool:
+            self.name_pool = list(S.SETTLER_NAMES)
+        s = Settler(x, y, name)
+        self.settlers.append(s)
+        self.stats["settlers"] += 1
+        return s
+
+    def arrival_interval(self):
+        v = S.ARRIVAL_BASE - 3.0 * self.tier - 5.0 * self.count("tavern")
+        return max(S.ARRIVAL_MIN, v)
+
+    def assign_jobs(self):
+        by = {j: [s for s in self.settlers if s.job == j] for j in S.JOBS}
+        for j in S.JOBS:
+            cap = self.guard_slots if j == "guard" else 99
+            want = min(self.quota[j], cap)
+            while len(by[j]) > want:
+                s = by[j].pop()
+                self.free_settler(s)
+                s.job = "idle"
+        idle = [s for s in self.settlers if s.job == "idle"]
+        for j in S.JOBS:
+            cap = self.guard_slots if j == "guard" else 99
+            want = min(self.quota[j], cap)
+            while len(by[j]) < want and idle:
+                s = idle.pop()
+                s.job = j
+                s.target = None
+                s.timer = 0
+                by[j].append(s)
+
+    def free_settler(self, s):
+        for b in self.buildings:
+            if s in b.workers:
+                b.workers.remove(s)
+        s.target = None
+        s.carry = 0
+
+    def move(self, e, tx, ty, speed, dt):
+        d = dist(e.x, e.y, tx, ty)
+        if d < 3:
+            return True
+        step = min(d, speed * dt)
+        e.x += (tx - e.x) / d * step
+        e.y += (ty - e.y) / d * step
+        return step >= d - 0.01
+
+    def update_settler(self, s, dt):
+        s.cooldown = max(0, s.cooldown - dt)
+        hall = self.hall
+        enemies_near = self.nearest_enemy(s.x, s.y, 130)
+        # civilians run for the hall when raiders get close
+        if s.job != "guard":
+            if s.hidden:
+                if not self.nearest_enemy(hall.x, hall.y, 260):
+                    s.hidden = False
+                return
+            if enemies_near:
+                if dist(s.x, s.y, hall.x, hall.y) < 55:
+                    s.hidden = True
+                    self.free_settler(s)
+                else:
+                    self.move(s, hall.x, hall.y, S.SETTLER_SPEED * 1.25, dt)
+                return
+        if s.job == "guard":
+            self.update_guard(s, dt)
+        elif s.job in ("woodcutter", "mason"):
+            self.update_gatherer(s, S.JOB_RESOURCE[s.job], dt)
+        elif s.job == "farmer":
+            self.update_farmer(s, dt)
+        else:
+            self.update_idle(s, dt)
+
+    def update_idle(self, s, dt):
+        if dist(s.x, s.y, *s.wander) < 6 or self.rng.random() < dt * 0.05:
+            a = self.rng.random() * math.tau
+            r = self.rng.uniform(40, 120)
+            s.wander = (self.hall.x + math.cos(a) * r, self.hall.y + math.sin(a) * r)
+        self.move(s, *s.wander, S.SETTLER_SPEED * 0.5, dt)
+
+    def update_gatherer(self, s, res, dt):
+        if s.carry >= S.CARRY or (s.carry > 0 and s.target is None and s.timer < 0):
+            drop = self.nearest_dropoff(s.x, s.y)
+            if self.move(s, drop.x, drop.y + drop.h / 2 + 6, S.SETTLER_SPEED, dt):
+                self.res[res] += s.carry
+                s.carry = 0
+                s.target = None
+                s.timer = 0
+            return
+        node = s.target if isinstance(s.target, Node) and s.target.alive else None
+        if node is None:
+            node = self.nearest_node(s.x, s.y, res, maxd=1100)
+            s.target = node
+            if node is None:
+                if s.carry:
+                    s.timer = -1
+                else:
+                    self.update_idle(s, dt)
+                return
+        if self.move(s, node.x, node.y, S.SETTLER_SPEED, dt) or dist(s.x, s.y, node.x, node.y) < node.radius + 6:
+            s.timer += dt
+            if s.timer >= S.GATHER_TIME[res]:
+                s.timer = 0
+                node.amount -= 1
+                s.carry += 1
+                s.carry_res = res
+                if node.amount <= 0:
+                    self.deplete(node)
+                    s.target = None
+
+    def deplete(self, node):
+        if node.kind == "berry":
+            node.regrow = S.NODE_SPECS["berry"]["regrow"] * node.max_amount
+        else:
+            self.nodes.remove(node)
+            self.fx("puff", x=node.x, y=node.y)
+
+    def update_farmer(self, s, dt):
+        farm = s.target if isinstance(s.target, Building) and s.target in self.buildings else None
+        if farm is None:
+            for b in self.buildings:
+                if b.kind == "farm" and len(b.workers) < 2:
+                    b.workers.append(s)
+                    farm = s.target = b
+                    break
+        if farm is None:
+            self.update_gatherer(s, "food", dt)
+            return
+        if self.move(s, farm.x + (-14 if farm.workers.index(s) == 0 else 14), farm.y, S.SETTLER_SPEED, dt):
+            s.timer += dt
+            if s.timer >= S.FARM_TIME:
+                s.timer = 0
+                self.res["food"] += 1
+                self.fx("text", x=s.x, y=s.y - 14, text="+1 food", color=(230, 200, 80), ttl=0.8)
+
+    def update_guard(self, s, dt):
+        bonus = S.BARRACKS_BONUS if self.count("barracks") else 1.0
+        if s.max_hp != S.GUARD_HP * bonus:
+            frac = s.hp / s.max_hp
+            s.max_hp = S.GUARD_HP * bonus
+            s.hp = s.max_hp * frac
+        foe = self.nearest_enemy(s.x, s.y, 230)
+        if foe:
+            if dist(s.x, s.y, foe.x, foe.y) <= foe.radius + 16:
+                if s.cooldown <= 0:
+                    s.cooldown = S.GUARD_COOLDOWN
+                    self.hit_enemy(foe, S.GUARD_DAMAGE * bonus, s.x, s.y)
+            else:
+                self.move(s, foe.x, foe.y, S.SETTLER_SPEED * 1.1, dt)
+            return
+        r = 100 + 30 * self.tier
+        px = self.hall.x + math.cos(s.post_angle) * r
+        py = self.hall.y + math.sin(s.post_angle) * r
+        self.move(s, px, py, S.SETTLER_SPEED * 0.8, dt)
+
+    # ------------------------------------------------------------ combat
+    def hit_enemy(self, e, dmg, fx_, fy_):
+        e.hp -= dmg
+        self.fx("slash", x=e.x, y=e.y, ttl=0.15)
+        if e.hp <= 0:
+            self.stats["kills"] += 1
+            loot = {"looter": 1, "rebel": 1, "raider": 2, "soldier": 3, "knight": 5}.get(e.kind, 1)
+            if self.rng.random() < 0.5:
+                self.res["gold"] += loot
+                self.fx("text", x=e.x, y=e.y - 10, text=f"+{loot} gold", color=(240, 210, 80), ttl=0.9)
+
+    def damage_friendly(self, t, dmg):
+        t.hp -= dmg
+        self.fx("slash", x=t.x, y=t.y, ttl=0.15)
+
+    def update_enemy(self, e, dt):
+        e.cooldown = max(0, e.cooldown - dt)
+        e.retarget -= dt
+        spec = S.ENEMIES[e.kind]
+        if e.retarget <= 0 or not self.target_ok(e.target):
+            e.retarget = 0.5
+            e.target = self.pick_target(e)
+        t = e.target
+        if t is None:
+            return
+        if isinstance(t, Building):
+            d = rect_circle_dist(t.rect, e.x, e.y) - e.radius
+        else:
+            d = dist(e.x, e.y, t.x, t.y) - e.radius - 6
+        if d <= 6:
+            if e.cooldown <= 0:
+                e.cooldown = spec["cooldown"]
+                self.damage_friendly(t, e.damage)
+            return
+        tx, ty = (t.x, t.y)
+        dx, dy = tx - e.x, ty - e.y
+        L = math.hypot(dx, dy) or 1
+        step = e.speed * dt
+        nx, ny = e.x + dx / L * step, e.y + dy / L * step
+        blocker = self.blocking(nx, ny, e.radius)
+        if blocker is None:
+            e.x, e.y = nx, ny
+            return
+        # slide along walls if possible, otherwise chew through the blocker
+        for ax, ay in ((e.x + dx / L * step, e.y), (e.x, e.y + dy / L * step)):
+            if self.blocking(ax, ay, e.radius) is None:
+                e.x, e.y = ax, ay
+                return
+        if blocker is not t and e.cooldown <= 0:
+            e.cooldown = spec["cooldown"]
+            self.damage_friendly(blocker, e.damage)
+
+    def blocking(self, x, y, radius):
+        for b in self.buildings:
+            if rect_circle_dist(b.rect, x, y) < radius - 1:
+                return b
+        return None
+
+    def target_ok(self, t):
+        if t is None:
+            return False
+        if isinstance(t, Building):
+            return t in self.buildings
+        if isinstance(t, Settler):
+            return t.alive and not t.hidden and t in self.settlers
+        return t.hp > 0
+
+    def pick_target(self, e):
+        best, bd = None, 170
+        cands = [s for s in self.settlers if s.alive and not s.hidden]
+        if self.leader.alive:
+            cands.append(self.leader)
+        for c in cands:
+            d = dist(e.x, e.y, c.x, c.y)
+            if d < bd:
+                best, bd = c, d
+        for b in self.buildings:
+            if b.is_wall and b is not self.hall:
+                continue
+            d = rect_circle_dist(b.rect, e.x, e.y)
+            if d < bd - 20:
+                best, bd = b, d
+        return best or self.hall
+
+    # ------------------------------------------------------------ leader
+    def update_leader(self, dt, move, act):
+        L = self.leader
+        if not L.alive:
+            L.respawn -= dt
+            if L.respawn <= 0:
+                L.hp = L.max_hp
+                L.x, L.y = self.hall.x, self.hall.y + 70
+                self.say("You return to your people.", "good")
+            return
+        L.cooldown = max(0, L.cooldown - dt)
+        dx, dy = move
+        n = math.hypot(dx, dy)
+        if n:
+            L.facing = math.atan2(dy, dx)
+            nx, ny = L.x + dx / n * S.LEADER_SPEED * dt, L.y + dy / n * S.LEADER_SPEED * dt
+            if self.blocking(nx, ny, 9) is None:
+                L.x, L.y = nx, ny
+            elif self.blocking(nx, L.y, 9) is None:
+                L.x = nx
+            elif self.blocking(L.x, ny, 9) is None:
+                L.y = ny
+            L.x = max(10, min(S.WORLD_W - 10, L.x))
+            L.y = max(10, min(S.WORLD_H - 10, L.y))
+        foe = self.nearest_enemy(L.x, L.y, 52)
+        if foe and L.cooldown <= 0:
+            L.cooldown = S.LEADER_COOLDOWN
+            self.hit_enemy(foe, S.LEADER_DAMAGE, L.x, L.y)
+        elif act and not foe:
+            node = None
+            bd = 46
+            for nd in self.nodes:
+                if nd.alive:
+                    d = dist(L.x, L.y, nd.x, nd.y) - nd.radius
+                    if d < bd:
+                        node, bd = nd, d
+            if node:
+                L.gather_t += dt
+                if L.gather_t >= S.LEADER_GATHER_TIME:
+                    L.gather_t = 0
+                    node.amount -= 1
+                    self.res[node.resource] += 1
+                    self.fx("text", x=node.x, y=node.y - 18, text=f"+1 {node.resource}",
+                            color=(255, 255, 255), ttl=0.6)
+                    if node.amount <= 0:
+                        self.deplete(node)
+
+    # ------------------------------------------------------------ raids
+    def raid_stage(self):
+        return min(len(S.RAID_STAGES) - 1, max(0, (self.night - S.FIRST_RAID_NIGHT) // 3))
+
+    def start_raid(self):
+        stage = S.RAID_STAGES[self.raid_stage()]
+        n = self.night - S.FIRST_RAID_NIGHT
+        budget = 5 + n * 3.8 + self.pop * 0.7
+        scale = 1.0 + 0.04 * n
+        pool = stage["pool"]
+        queue = []
+        while budget > 0:
+            kind = self.rng.choice(pool)
+            c = S.ENEMIES[kind]["cost"]
+            if c > budget and queue:
+                break
+            queue.append(kind)
+            budget -= c
+        groups = 1 if len(queue) < 8 else (2 if len(queue) < 20 else 3)
+        base_angle = self.rng.random() * math.tau
+        spawn_points = []
+        for i in range(groups):
+            a = base_angle + i * (math.tau / groups) * self.rng.uniform(0.6, 1.0)
+            spawn_points.append(a)
+        self.spawn_queue = []
+        for i, kind in enumerate(queue):
+            a = spawn_points[i % groups]
+            self.spawn_queue.append((kind, a, scale))
+        self.raid_info = dict(title=stage["title"], count=len(queue), angle=base_angle)
+        self.stats["raids"] += 1
+        self.say(f"{stage['title']} approach from the {self.compass(base_angle)}! ({len(queue)} foes)", "bad")
+
+    @staticmethod
+    def compass(a):
+        names = ["east", "south-east", "south", "south-west", "west", "north-west", "north", "north-east"]
+        return names[int(((a + math.pi / 8) % math.tau) // (math.pi / 4))]
+
+    def spawn_one(self):
+        kind, a, scale = self.spawn_queue.pop()
+        # edge of the map along the angle from the hall
+        cx, cy = self.hall.x, self.hall.y
+        r = 0
+        while r < 1500:
+            x, y = cx + math.cos(a) * r, cy + math.sin(a) * r
+            if not (30 < x < S.WORLD_W - 30 and 30 < y < S.WORLD_H - 30):
+                break
+            r += 20
+        x = max(30, min(S.WORLD_W - 30, cx + math.cos(a) * (r - 20) + self.rng.uniform(-40, 40)))
+        y = max(30, min(S.WORLD_H - 30, cy + math.sin(a) * (r - 20) + self.rng.uniform(-40, 40)))
+        self.enemies.append(Enemy(kind, x, y, scale))
+
+    # ------------------------------------------------------------ towers
+    def update_towers(self, dt):
+        for b in self.buildings:
+            if b.kind != "tower":
+                continue
+            b.cooldown = max(0, b.cooldown - dt)
+            if b.cooldown > 0:
+                continue
+            spec = S.BUILDINGS["tower"]
+            foe = self.nearest_enemy(b.x, b.y, spec["range"])
+            if foe:
+                b.cooldown = spec["rate"]
+                self.fx("shot", x=b.x, y=b.y - 14, x2=foe.x, y2=foe.y, ttl=0.12)
+                self.hit_enemy(foe, spec["damage"], b.x, b.y)
+
+    # ------------------------------------------------------------ main step
+    def dawn(self):
+        self.day += 1
+        self.phase, self.phase_t = "day", 0.0
+        eaten = S.FOOD_PER_SETTLER * self.pop
+        gold = S.TAX_PER_SETTLER * self.pop + self.pop * self.count("market")
+        self.res["gold"] += gold
+        if self.res["food"] >= eaten:
+            self.res["food"] -= eaten
+            self.say(f"Dawn of day {self.day}. Ate {eaten} food, collected {gold} gold.", "info")
+        else:
+            short = eaten - self.res["food"]
+            self.res["food"] = 0
+            leave = max(1, short // S.FOOD_PER_SETTLER)
+            for _ in range(min(leave, len(self.settlers))):
+                s = self.settlers.pop(self.rng.randrange(len(self.settlers)))
+                self.free_settler(s)
+                self.stats["lost"] += 1
+            self.say(f"Famine! {leave} settler(s) left in the night.", "bad")
+        if self.tier == len(S.TIERS) - 1 and self.stats["raids"] > 0:
+            self.state = "won"
+            self.say("Camelot stands. Your people have built a castle.", "good")
+
+    def update(self, dt, move=(0, 0), act=False):
+        if self.state != "playing":
+            return
+        self.time += dt
+        self.phase_t += dt
+        # day / night
+        if self.phase == "day" and self.phase_t >= S.DAY_LEN:
+            self.phase, self.phase_t = "night", 0.0
+            self.night += 1
+            if self.night >= S.FIRST_RAID_NIGHT:
+                self.start_raid()
+            else:
+                self.say("Night falls. All is quiet.", "info")
+        elif self.phase == "night":
+            if self.spawn_queue:
+                self.spawn_t -= dt
+                if self.spawn_t <= 0:
+                    self.spawn_t = 0.45
+                    self.spawn_one()
+            elif not self.enemies and self.phase_t >= S.NIGHT_LEN:
+                if self.raid_info:
+                    self.say("The raid is beaten back.", "good")
+                self.raid_info = None
+                self.dawn()
+        # arrivals
+        if self.pop < self.housing and self.res["food"] > 0:
+            self.arrival_t -= dt
+            if self.arrival_t <= 0:
+                self.arrival_t = self.arrival_interval()
+                a = self.rng.random() * math.tau
+                s = self.add_settler(self.hall.x + math.cos(a) * (self.radius + 160),
+                                     self.hall.y + math.sin(a) * (self.radius + 160))
+                self.say(f"{s.name} has come to join you.", "good")
+        # jobs
+        self.assign_t -= dt
+        if self.assign_t <= 0:
+            self.assign_t = 1.0
+            self.assign_jobs()
+        self.update_leader(dt, move, act)
+        for s in list(self.settlers):
+            self.update_settler(s, dt)
+        for e in list(self.enemies):
+            self.update_enemy(e, dt)
+        self.update_towers(dt)
+        # regrow berries
+        for n in self.nodes:
+            if n.kind == "berry" and n.amount <= 0:
+                n.regrow -= dt
+                if n.regrow <= 0:
+                    n.amount = n.max_amount
+        # cleanup
+        for s in [s for s in self.settlers if not s.alive]:
+            self.settlers.remove(s)
+            self.free_settler(s)
+            self.stats["lost"] += 1
+            self.say(f"{s.name} has fallen.", "bad")
+        self.enemies = [e for e in self.enemies if e.alive]
+        for b in [b for b in self.buildings if b.hp <= 0]:
+            if b is self.hall:
+                self.state = "lost"
+                self.say("The hall has fallen. Camelot is lost.", "bad")
+            else:
+                self.remove_building(b)
+        if not self.leader.alive and self.leader.respawn <= 0 and self.leader.hp <= 0:
+            self.leader.respawn = S.LEADER_RESPAWN
+            self.say("You have fallen! Your people carry you home...", "bad")
+        for f in self.effects:
+            f["t"] += dt
+        self.effects = [f for f in self.effects if f["t"] < f["ttl"]]

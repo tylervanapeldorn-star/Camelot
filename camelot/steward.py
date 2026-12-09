@@ -124,6 +124,9 @@ class Steward:
         out = []
         if w.pop >= w.housing - 1 and n("hut") == w.count("hut"):
             out.append(("hut", "more housing"))
+        elif n("hut") == w.count("hut") and w.crowding() >= 2 and any(
+                len(f) <= 3 and f[0].home is not None and w.crowded(f[0].home) for f in w.households()):
+            out.append(("hut", "a crowded home"))
         if self.food_days() < 2 and n("farm") * 2 < max(2, w.pop // 3):
             out.append(("farm", "food is short"))
         if w.pop >= 4 and n("lodge") < 1 + w.pop // 20:

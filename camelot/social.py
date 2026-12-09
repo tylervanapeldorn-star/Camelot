@@ -84,10 +84,10 @@ class Society:
         del self.log[:-60]
 
     # ------------------------------------------------------------ lifecycle
-    def on_join(self, s):
+    def on_join(self, s, kin=False):
         w = self.w
         kin_of = None
-        if w.settlers[:-1] and w.rng.random() < S.KIN_CHANCE:
+        if w.settlers[:-1] and (kin or w.rng.random() < S.KIN_CHANCE):
             kin_of = w.rng.choice(w.settlers[:-1])
         if kin_of is not None:
             family = kin_of.mind.family
@@ -153,7 +153,8 @@ class Society:
         mood = 50.0
         mood += 10 if w.res["food"] >= w.upkeep else -15
         mood += w.cozy_spec["mood"]
-        mood += -10 if w.pop > w.housing else 0
+        if s.home is not None and w.crowded(s.home):
+            mood -= S.CROWD_MOOD
         mood += 10 if s.job == m.likes else (-10 if s.job == m.dislikes else 0)
         nf = sum(1 for b in m.bonds.values() if b.affinity >= S.FRIEND_AT)
         nr = sum(1 for b in m.bonds.values() if b.affinity <= S.RIVAL_AT)

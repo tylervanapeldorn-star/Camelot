@@ -94,6 +94,7 @@ class Settler:
         self.target = None
         self.retarget = 0.0
         self.phase = None       # hunter/scout trip stage: None | out | hunt/search | back
+        self.home = None        # the house (hut or hall) this settler's family lives in
         self.loot = None        # what a scout is bringing home: dict(res=..., people=n, kind=...)
         self.goal = None        # the find a scout is heading for
         self.working = False    # smith standing at the forge
@@ -337,11 +338,90 @@ class World:
             pts += S.COZY_POINTS.get(b.kind, 0) * b.level
             if b is not self.hall and b.hp < b.max_hp * 0.5 and not S.BUILDINGS.get(b.kind, {}).get("wall"):
                 pts -= 2
-        if self.pop > self.housing:
-            pts -= 3 * (self.pop - self.housing)
+        pts -= S.CROWD_COZY * self.crowding()
         if self.res["food"] < self.upkeep:
             pts -= math.ceil(self.pop * 0.5)
         return pts
+
+    # ------------------------------------------------------------ homes and families
+    def houses(self):
+        return [b for b in self.buildings if b.built and (b.kind == "hut" or b is self.hall)]
+
+    def room(self, b):
+        """How many a house holds without crowding."""
+        if b is self.hall:
+            return self.tier_spec["housing"] + (4 if self.has("charter") else 0)
+        return 2 + b.level
+
+    def households(self):
+        """Families who live together: kin share a family id, and partners join each other's family."""
+        parent = {}
+        def root(f):
+            while parent.get(f, f) != f:
+                f = parent[f]
+            return f
+        by_id = {s.id: s for s in self.settlers}
+        for s in self.settlers:
+            for oid, bd in s.mind.bonds.items():
+                if bd.partner and oid in by_id:
+                    a, b = root(s.mind.family), root(by_id[oid].mind.family)
+                    if a != b:
+                        parent[max(a, b)] = min(a, b)
+        groups = {}
+        for s in self.settlers:
+            groups.setdefault(root(s.mind.family), []).append(s)
+        return list(groups.values())
+
+    def family_name(self, members):
+        first = min(members, key=lambda o: o.id)
+        return first.name if len(members) == 1 else f"{first.name}'s family"
+
+    def occupants(self, b):
+        return [s for s in self.settlers if s.home is b]
+
+    def crowded(self, b):
+        return len(self.occupants(b)) > self.room(b)
+
+    def crowding(self):
+        """People over the room of the houses they live in, across the settlement."""
+        n = {}
+        for s in self.settlers:
+            if s.home is not None:
+                n[s.home] = n.get(s.home, 0) + 1
+        return sum(max(0, k - self.room(b)) for b, k in n.items())
+
+    def update_homes(self):
+        """Give every family one house. Families stay put while their house stands and fits them;
+        otherwise they move to the house with the most room. A family never splits up."""
+        houses = self.houses()
+        if not houses:
+            return
+        free = {b: self.room(b) for b in houses}
+        fams = sorted(self.households(), key=len, reverse=True)
+        placed = []
+        for fam in fams:
+            old = fam[0].home if all(s.home is fam[0].home for s in fam) else None
+            hut_fits = any(b is not self.hall and free[b] >= len(fam) for b in houses)
+            if old in free and free[old] >= len(fam) and not (old is self.hall and hut_fits):
+                home = old
+            else:
+                fits = [b for b in houses if free[b] >= len(fam)]
+                home = (max(fits, key=lambda b: (b is not self.hall, -free[b])) if fits else
+                        (old if old in free else max(houses, key=lambda b: free[b])))
+            free[home] -= len(fam)
+            placed.append((fam, home))
+        for fam, home in placed:
+            moved = fam[0].home is self.hall and home is not self.hall
+            for s in fam:
+                s.home = home
+            if moved:
+                self.say(f"{self.family_name(fam)} moved into a hut.", "info")
+        crowded_now = {b for b in houses if free[b] < 0}
+        for b in crowded_now - getattr(self, "_crowded", set()):
+            fam = self.occupants(b)
+            where = "the hall" if b is self.hall else "a hut"
+            self.say(f"{len(fam)} people are crammed into {where} built for {self.room(b)}. Build more huts.", "bad")
+        self._crowded = crowded_now
 
     def update_cozy(self):
         pts = self.cozy_points()
@@ -664,14 +744,15 @@ class World:
         self.assign_t = 0
 
     # ------------------------------------------------------------ people
-    def add_settler(self, x, y):
+    def add_settler(self, x, y, kin=False):
         name = self.name_pool.pop() if self.name_pool else "Villager"
         if not self.name_pool:
             self.name_pool = list(S.SETTLER_NAMES)
         s = Settler(x, y, name)
         self.settlers.append(s)
         self.stats["settlers"] += 1
-        s.kin_of = self.society.on_join(s)
+        s.kin_of = self.society.on_join(s, kin)
+        self.update_homes()
         return s
 
     def arrival_interval(self):
@@ -786,8 +867,9 @@ class World:
     def update_idle(self, s, dt):
         if dist(s.x, s.y, *s.wander) < 6 or self.rng.random() < dt * 0.05:
             a = self.rng.random() * math.tau
-            r = self.rng.uniform(40, 120)
-            s.wander = (self.hall.x + math.cos(a) * r, self.hall.y + math.sin(a) * r)
+            h = s.home if s.home is not None and s.home in self.buildings else self.hall
+            r = self.rng.uniform(40, 120) if h is self.hall else self.rng.uniform(26, 50)
+            s.wander = (h.x + math.cos(a) * r, h.y + math.sin(a) * r)
         self.move(s, *s.wander, S.SETTLER_SPEED * 0.5, dt)
 
     def update_gatherer(self, s, res, dt):
@@ -1409,13 +1491,15 @@ class World:
                 self.raid_info = None
                 self.dawn()
         # arrivals
-        if self.pop < self.housing and self.res["food"] > 0:
-            self.arrival_t -= dt
+        full = self.pop >= self.housing
+        overflow = self.pop < self.housing + max(2, int(self.housing * S.KIN_OVERFLOW)) and self.pop > 0
+        if (not full or overflow) and self.res["food"] > 0:
+            self.arrival_t -= dt * (0.5 if full else 1.0)
             if self.arrival_t <= 0:
                 self.arrival_t = self.arrival_interval()
                 a = self.rng.random() * math.tau
                 s = self.add_settler(self.hall.x + math.cos(a) * (self.radius + 160),
-                                     self.hall.y + math.sin(a) * (self.radius + 160))
+                                     self.hall.y + math.sin(a) * (self.radius + 160), kin=full)
                 kin = s.kin_of.name if s.kin_of else None
                 self.say(f"{s.name} has come to join you" + (f", kin of {kin}." if kin else "."), "good")
         # jobs
@@ -1434,6 +1518,7 @@ class World:
         self.cozy_t -= dt
         if self.cozy_t <= 0:
             self.cozy_t = 1.0
+            self.update_homes()
             self.update_cozy()
         self.trade.update(dt)
         self.steward.update(dt)

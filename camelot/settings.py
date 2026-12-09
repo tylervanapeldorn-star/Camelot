@@ -163,6 +163,12 @@ LEADER_COOLDOWN = 0.45
 LEADER_GATHER_TIME = 0.45
 LEADER_RESPAWN = 10.0
 
+# Homes: every family (kin, plus partners) lives together in one house: a hut, or the hall for those
+# without one. A house takes as many as the family needs, but each person over its room costs comfort.
+CROWD_COZY = 3             # cozy points lost per person over a house's room
+CROWD_MOOD = 10            # mood lost by people living in an overcrowded house
+KIN_OVERFLOW = 0.25        # kin keep arriving past full housing, up to this share over it (slower)
+
 ARRIVAL_BASE = 40.0        # seconds between arrivals before bonuses
 ARRIVAL_MIN = 10.0
 

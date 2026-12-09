@@ -380,6 +380,8 @@ class Game:
                     pygame.draw.circle(scr, COL["gold"], (r.left + 6 + i * 8, r.bottom - 6), 3)
             if b is self.pick:
                 pygame.draw.rect(scr, COL["gold"], r.inflate(8, 8), 2)
+            if (b.kind == "hut" or b is w.hall) and b.built and w.crowded(b):
+                self.text(f"{len(w.occupants(b))}/{w.room(b)} crowded", (sx, r.bottom + (24 if b is w.hall else 8)), self.fs, COL["bad"], center=True)
         # settlers
         for s in w.settlers:
             if s.hidden:
@@ -530,7 +532,8 @@ class Game:
         if pygame.Rect(x - 2, 4, r.right - x + 4, 26).collidepoint(self.mouse_pos()):
             self.tooltip = (f"Cozy level {lv}: {cz['points'] if cz else 0} comfort for {w.pop} people. "
                             f"Work x{cs['work']:.2f}, arrivals x{cs['arrive']:.2f}, mood {cs['mood']:+d}. "
-                            "Huts, taverns, chapels, markets, gardens, wells, statues and upgrades help")
+                            + (f"{w.crowding()} people over their home's room. " if w.crowding() else "")
+                            + "Huts, taverns, chapels, markets, gardens, wells, statues and upgrades help")
         # day clock
         if w.phase == "day":
             frac, label, c = w.phase_t / S.DAY_LEN, f"Day {w.day}", (240, 210, 110)
@@ -661,7 +664,7 @@ class Game:
             y += 26
         elif self.trading:
             self.trading = False
-        self.text(f"New settler in ~{max(0, int(w.arrival_t))}s" if w.pop < w.housing else "No housing! Build huts",
+        self.text(f"New settler in ~{max(0, int(w.arrival_t))}s" if w.pop < w.housing else "Full: only kin come. Build huts",
                   (PANEL_X + 12, y), self.fs, COL["dim"] if w.pop < w.housing else COL["bad"])
         y += 22
         # log
@@ -721,7 +724,7 @@ class Game:
                 "J / G  auto jobs / auto build     T  trade for crowns (caravan or Market)",
                 "K              tech tree: research better tools, farming, weapons and laws",
                 "X              return to the hall if you get boxed in   U upgrade   P pause   H help", "",
-                "Settlers need housing (huts) and eat 2 food each dawn. Starved settlers leave.",
+                "Each family shares one house (hut or hall). Too many in one house lowers cozy. Settlers eat 2 food a dawn.",
                 "Reach Castle and survive until dawn to win.  Lose the hall and it's over.", "",
                 "Press any key to begin"])
         elif w.state != "playing":
@@ -749,6 +752,15 @@ class Game:
         cz = S.COZY_POINTS.get(b.kind, 0)
         self.text(f"Health {int(b.hp)}/{int(b.max_hp)}" + (f"   Cozy +{cz * b.level}" if cz else ""), (x, y), self.fs, COL["dim"])
         y += 16
+        if b.kind == "hut":
+            occ = w.occupants(b)
+            fams = [f for f in w.households() if f[0].home is b]
+            names = [w.family_name(f) for f in fams]
+            who = (", ".join(names[:2]) + f" +{len(names) - 2} more") if len(names) > 2 else (", ".join(names) or "no one yet")
+            crowd = len(occ) > w.room(b)
+            self.text(f"Home of {who} ({len(occ)}/{w.room(b)})" + ("  crowded!" if crowd else ""), (x, y), self.fs,
+                      COL["bad"] if crowd else COL["good"])
+            y += 16
         for ln in self.wrap("Each level: " + desc, r.w - 20, self.fs):
             self.text(ln, (x, y), self.fs)
             y += 15

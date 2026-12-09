@@ -19,6 +19,13 @@ TRADE_RECT = pygame.Rect(170, 150, 560, 330)
 PICK_RECT = pygame.Rect(8, S.TOP_BAR + 22, 290, 140)
 TECH_RECT = pygame.Rect(14, 44, 1022, 580)
 BRANCH_COL = [(150, 110, 60), (150, 160, 60), (170, 70, 60), (90, 110, 170)]
+def skill_str(k):
+    """'level 4', or 'level 10 (master)', or 'level 2, 1 star'."""
+    if not k:
+        return "level 1"
+    return f"level {k[0]}" + (" (master)" if k[0] >= S.SKILL_MAX else "") + (f", {k[1]} star{'s' if k[1] > 1 else ''}" if k[1] else "")
+
+
 JOB_LABEL = dict(woodcutter="Woodcutters", builder="Builders", mason="Masons", miner="Miners", farmer="Farmers", guard="Guards",
                  hunter="Hunters", scout="Scouts", baker="Bakers", innkeeper="Innkeepers",
                  merchant="Merchants", scholar="Scholars", smith="Smiths", archer="Archers", healer="Healers")
@@ -451,6 +458,13 @@ class Game:
                     pygame.draw.circle(scr, (235, 200, 150), (sx - 10 - i * 9, sy + 4), 4)
             if s.hp < s.max_hp:
                 self.bar(sx - 8, sy - 12, 16, s.hp / s.max_hp, (210, 70, 60))
+            k = s.skills.get(s.job)
+            if k and (k[1] or k[0] >= S.SKILL_MAX):      # masters get a gold dot, prestige a star each
+                for i in range(max(1, k[1])):
+                    cx, cy = sx - 4 * (max(1, k[1]) - 1) + 8 * i, sy - 17
+                    pts = [(cx + math.cos(a) * r, cy + math.sin(a) * r)
+                           for j in range(10) for a, r in [(-math.pi / 2 + j * math.pi / 5, 4 if j % 2 == 0 else 1.8)]]
+                    pygame.draw.polygon(scr, (250, 210, 70) if k[1] else (200, 190, 150), pts)
         for e in w.enemies:
             sx, sy = self.to_screen(e.x, e.y)
             pygame.draw.circle(scr, (20, 10, 10), (sx, sy), e.radius + 1)
@@ -564,6 +578,16 @@ class Game:
         w, scr = self.w, self.screen
         self.buttons = []
         self.tooltip = ""
+        mp = self.mouse_pos()
+        if self.in_view(*mp):                       # hover a settler: who they are and how good they are
+            mx, my = self.to_world(*mp)
+            near = [s for s in w.settlers if not s.indoors and dist2(s.x, s.y, mx, my) < 100]
+            if near:
+                s = min(near, key=lambda o: dist2(o.x, o.y, mx, my))
+                self.tooltip = f"{s.name}, {S.JOB_NAMES[s.job]}" + (f" {skill_str(s.skills.get(s.job))}" if s.job != "idle" else "")
+                other = sorted(((k[1], k[0], j) for j, k in s.skills.items() if j != s.job and (k[0] > 1 or k[1])), reverse=True)[:2]
+                if other:
+                    self.tooltip += ". Also " + ", ".join(f"{S.JOB_NAMES[j].lower()} {skill_str(s.skills[j])}" for _, _, j in other)
         pygame.draw.rect(scr, COL["ui"], (0, 0, S.SCREEN_W, S.TOP_BAR))
         x = 10
         for k in S.RESOURCES:
@@ -669,6 +693,10 @@ class Game:
             self.text(f"{JOB_LABEL[j]}", (PANEL_X + 30, y + 2), self.f, COL["dim"] if locked else COL["text"])
             self.text(f"{counts[j]}/{w.quota[j]}", (PANEL_X + 135, y + 2), self.f, COL["dim"] if locked else COL["gold"])
             tip = JOB_TIP[j]
+            doers = [s for s in w.settlers if s.job == j]
+            if doers:
+                best = max(doers, key=lambda o: w.skill(o))
+                tip += f". Best: {best.name}, {skill_str(best.skills.get(j))}"
             self.button((PANEL_X + 175, y, 22, 20), "-", lambda j=j: self.quota_click(j, -1), True, tip, font=self.f)
             self.button((PANEL_X + 200, y, 22, 20), "+", lambda j=j: self.quota_click(j, 1), True, tip, font=self.f)
             if pygame.Rect(PANEL_X + 8, y, 165, 20).collidepoint(self.mouse_pos()):
@@ -776,6 +804,7 @@ class Game:
                 "SPACE (hold)   gather from nearby trees, rocks, berries",
                 "1-9, 0, L, B, F, O, I, Q, V, N, M, C  pick a building, click the map to place it, right-click to remove",
                 "Click a building, then Y to upgrade it (3 levels). Gardens, wells and statues make it cozier",
+                "Skill   people get better at a job by doing it (levels 1-10). Masters then earn prestige stars. Hover someone to see",
                 "Builders       construct sites and repair damage. Hold SPACE at a site to build it yourself",
                 "Walls          drag with the mouse to paint a line",
                 "Jobs panel     set how many of each job you want (hover a job to see what it does)",

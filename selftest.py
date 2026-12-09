@@ -94,6 +94,9 @@ def main():
         if int(t) % 120 == 0 and abs(t - round(t)) < dt:
             print(f"t={int(t):5d} day={w.day:2d} {S.TIERS[w.tier]['name']:10s} pop={w.pop:2d}/{w.housing:2d} "
                   f"res={w.res} enemies={len(w.enemies)} hallhp={int(w.hall.hp)}")
+    lv = sorted(((k[1], k[0], s.name, j) for s in w.settlers for j, k in s.skills.items()), reverse=True)
+    print("skills: top", [f"{n} {j} lvl{l}{'*' * st}" for st, l, n, j in lv[:6]],
+          "masters", sum(1 for x in lv if x[0] or x[1] >= S.SKILL_MAX), "stars", sum(x[0] for x in lv))
     print("RESULT:", w.state, "day", w.day, "tier", S.TIERS[w.tier]["name"], "stats", w.stats,
           "techs", len(w.tech.done))
 

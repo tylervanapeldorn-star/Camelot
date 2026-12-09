@@ -98,6 +98,7 @@ class Settler:
         self.on_break = None    # (x, y, seconds left, where) while taking a break
         self.break_t = random.uniform(*S.BREAK_EVERY)
         self.cheer = 0.0        # mood from recent breaks, fading
+        self.skills = {}        # job -> [level 1-10, prestige stars, xp toward the next level]
         self.home = None        # the house (hut or hall) this settler's family lives in
         self.loot = None        # what a scout is bringing home: dict(res=..., people=n, kind=...)
         self.goal = None        # the find a scout is heading for
@@ -175,7 +176,7 @@ class Builder:
             w.move(s, tx, ty, S.SETTLER_SPEED, dt)
             return
         if not t.built:
-            w.add_build_work(t, S.BUILDER_RATE * dt)
+            w.add_build_work(t, S.BUILDER_RATE * dt * w.skill(s))
             s.timer += dt
             if s.timer >= 0.6:
                 s.timer = 0
@@ -354,7 +355,7 @@ class World:
             if b is not self.hall and b.hp < b.max_hp * 0.5 and not S.BUILDINGS.get(b.kind, {}).get("wall"):
                 pts -= 2
         pts -= S.CROWD_COZY * self.crowding()
-        pts += S.INNKEEPER_COZY * self.working("innkeeper")
+        pts += round(S.INNKEEPER_COZY * self.skilled("innkeeper"))
         if self.res["food"] < self.upkeep:
             pts -= math.ceil(self.pop * 0.5)
         return pts
@@ -535,22 +536,67 @@ class World:
             return 3
         return S.BUILDINGS[kind].get("workers", 2)
 
+    # ------------------------------------------------------------ job skill
+    def skill(self, s, job=None):
+        """Work multiplier from a settler's level and prestige stars in a job."""
+        k = s.skills.get(job or s.job)
+        if not k:
+            return 1.0
+        return 1.0 + S.SKILL_PER_LEVEL * (k[0] - 1) + S.SKILL_STAR * k[1]
+
+    @staticmethod
+    def skill_need(level, stars):
+        return S.SKILL_XP * level * (1 + S.SKILL_STAR_XP * stars)
+
+    def train(self, s, dt):
+        """Doing a job makes you better at it: levels 1-10, then a prestige star and a fresh climb."""
+        if s.job == "idle":
+            return
+        k = s.skills.setdefault(s.job, [1, 0, 0.0])
+        if k[0] >= S.SKILL_MAX and k[1] >= S.SKILL_STARS_MAX:
+            return
+        k[2] += dt
+        need = self.skill_need(k[0], k[1])
+        if k[2] < need:
+            return
+        k[2] -= need
+        name = S.JOB_NAMES[s.job].lower()
+        if k[0] < S.SKILL_MAX:
+            k[0] += 1
+            if k[0] == S.SKILL_MAX:
+                self.say(f"{s.name} has mastered the {name}'s craft (level {S.SKILL_MAX}).", "good")
+                self.fx("ring", x=s.x, y=s.y, r=22, ttl=0.6)
+                if s.mind:
+                    s.mind.remember(self.time, f"mastered the {name}'s craft")
+            else:
+                self.fx("text", x=s.x, y=s.y - 18, text=f"{name} lvl {k[0]}", color=(150, 220, 255), ttl=1.0)
+        else:
+            k[0], k[1] = 1, k[1] + 1
+            self.say(f"{s.name} earns prestige star {k[1]} as {'an' if name[0] in 'aeiou' else 'a'} {name}!", "good")
+            self.fx("ring", x=s.x, y=s.y, r=30, ttl=0.8)
+            if s.mind:
+                s.mind.remember(self.time, f"earned a prestige star as {'an' if name[0] in 'aeiou' else 'a'} {name}")
+
+    def skilled(self, job):
+        """Working settlers in a job, each counted by their skill."""
+        return sum(self.skill(s) for s in self.settlers if s.job == job and s.working)
+
     def working(self, job):
         return sum(1 for s in self.settlers if s.job == job and s.working)
 
     @property
     def upkeep(self):
         """Food eaten at dawn."""
-        n = S.FOOD_PER_SETTLER * self.pop * (1 - S.BAKER_SAVE * min(S.BAKER_MAX, self.working("baker")))
+        n = S.FOOD_PER_SETTLER * self.pop * (1 - S.BAKER_SAVE * min(S.BAKER_MAX, self.skilled("baker")))
         return math.ceil(n * 0.75) if self.has("smoking") else math.ceil(n)
 
     @property
     def research_mult(self):
-        return 1 + S.SCHOLAR_BOOST * self.working("scholar")
+        return 1 + S.SCHOLAR_BOOST * self.skilled("scholar")
 
     @property
     def merchant_mult(self):
-        return S.MERCHANT_PRICE * min(S.MERCHANT_MAX, self.working("merchant"))
+        return S.MERCHANT_PRICE * min(S.MERCHANT_MAX, self.skilled("merchant"))
 
     @property
     def guard_mult(self):
@@ -608,8 +654,7 @@ class World:
     @property
     def arms_bonus(self):
         """Damage multiplier from smiths working at forges."""
-        smiths = sum(1 for s in self.settlers if s.job == "smith" and s.working)
-        return 1.0 + S.SMITH_BONUS * min(S.SMITH_MAX + self.levels("forge"), smiths)
+        return 1.0 + S.SMITH_BONUS * min(S.SMITH_MAX + self.levels("forge"), self.skilled("smith"))
 
     def can_afford(self, cost):
         return all(self.res[k] >= v for k, v in cost.items())
@@ -800,6 +845,9 @@ class World:
             return 0.0
         t = m.traits
         fit = 2.0 if job == m.likes else (-2.0 if job == m.dislikes else 0.0)
+        k = s.skills.get(job)
+        if k:                                   # people stay with what they're good at
+            fit += S.SKILL_FIT * (k[0] - 1 + S.SKILL_MAX * k[1])
         if job in ("guard", "archer"):
             fit += 2.0 * t["bravery"] + 0.5 * t["loyalty"]
         elif job in ("builder", "mason", "woodcutter", "smith"):
@@ -891,6 +939,7 @@ class World:
         s.cheer = max(0.0, s.cheer - S.CHEER_DECAY * dt)
         if self.daily_life(s, dt):
             return
+        self.train(s, dt)
         if s.job == "guard":
             self.update_guard(s, dt)
         elif s.job in ("baker", "innkeeper", "merchant", "scholar"):
@@ -1017,7 +1066,7 @@ class World:
                 return
         if self.move(s, node.x, node.y, S.SETTLER_SPEED, dt) or dist(s.x, s.y, node.x, node.y) < node.radius + 6:
             s.timer += dt
-            if s.timer >= self.gather_time(res):
+            if s.timer >= self.gather_time(res) / self.skill(s):
                 s.timer = 0
                 node.amount -= 1
                 s.carry += 1
@@ -1080,7 +1129,7 @@ class World:
         fx = farm.x + (i - (n - 1) / 2) * (28 / (n - 1)) * (1.4 if n > 2 else 1.0)
         if self.move(s, fx, farm.y, S.SETTLER_SPEED, dt):
             s.timer += dt
-            if s.timer >= self.farm_time / (1 + 0.25 * (farm.level - 1)):
+            if s.timer >= self.farm_time / (1 + 0.25 * (farm.level - 1)) / self.skill(s):
                 s.timer = 0
                 self.res["food"] += 1
                 self.fx("text", x=s.x, y=s.y - 14, text="+1 food", color=(230, 200, 80), ttl=0.8)
@@ -1102,7 +1151,7 @@ class World:
                 s.phase = "hunt"
         elif s.phase == "hunt":
             s.timer += dt
-            if s.timer >= S.HUNT_TIME / self.work_mult:
+            if s.timer >= S.HUNT_TIME / self.work_mult / self.skill(s):
                 s.timer = 0
                 s.carry, s.carry_res = S.HUNT_FOOD + (2 if self.has("snares") else 0), "food"
                 s.phase = "back"
@@ -1197,7 +1246,7 @@ class World:
                     s.phase = "back" if self.phase == "night" or self.rng.random() < 0.5 else None
         elif s.phase == "search":
             s.timer += dt
-            if s.timer >= S.SCOUT_SEARCH / self.work_mult:
+            if s.timer >= S.SCOUT_SEARCH / self.work_mult / self.skill(s):
                 f = s.goal
                 f.taken = True
                 s.goal = None
@@ -1235,7 +1284,7 @@ class World:
                 if s.cooldown <= 0:
                     s.cooldown = S.ARCHER_COOLDOWN
                     self.fx("shot", x=s.x, y=s.y - 8, x2=foe.x, y2=foe.y, ttl=0.12)
-                    self.hit_enemy(foe, S.ARCHER_DAMAGE * self.arms_bonus * self.shot_mult, s.x, s.y)
+                    self.hit_enemy(foe, S.ARCHER_DAMAGE * self.arms_bonus * self.shot_mult * self.skill(s), s.x, s.y)
             else:
                 self.move(s, foe.x, foe.y, S.SETTLER_SPEED, dt)
             return
@@ -1270,7 +1319,7 @@ class World:
         chapel_lv = max([b.level for b in self.buildings if b.kind == "chapel" and b.built] or [1])
         herbs = S.HERB_HEAL if self.res["herbs"] > 0 else 1.0
         before = best.hp
-        best.hp = min(best.max_hp, best.hp + S.HEAL_RATE * (1 + 0.3 * (chapel_lv - 1)) * herbs * dt)
+        best.hp = min(best.max_hp, best.hp + S.HEAL_RATE * (1 + 0.3 * (chapel_lv - 1)) * herbs * self.skill(s) * dt)
         if herbs > 1:
             self.herb_hp = getattr(self, "herb_hp", 0.0) + best.hp - before
             if self.herb_hp >= S.HERB_HP:
@@ -1293,7 +1342,7 @@ class World:
             if dist(s.x, s.y, foe.x, foe.y) <= foe.radius + 16:
                 if s.cooldown <= 0:
                     s.cooldown = S.GUARD_COOLDOWN
-                    self.hit_enemy(foe, S.GUARD_DAMAGE * bonus * self.arms_bonus * self.guard_mult, s.x, s.y)
+                    self.hit_enemy(foe, S.GUARD_DAMAGE * bonus * self.arms_bonus * self.guard_mult * self.skill(s), s.x, s.y)
             else:
                 self.move(s, foe.x, foe.y, S.SETTLER_SPEED * 1.1, dt)
             return
@@ -1605,7 +1654,7 @@ class World:
             self.add_find()
         eaten = self.upkeep
         gold = S.TAX_PER_SETTLER * self.pop + self.levels("market", lambda x: int(self.pop * (1 + 0.5 * x)))
-        gold += S.MERCHANT_GOLD * self.working("merchant")
+        gold += round(S.MERCHANT_GOLD * self.skilled("merchant"))
         if self.has("coinage"):
             gold += self.pop
         self.res["gold"] += gold

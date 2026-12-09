@@ -184,6 +184,17 @@ ARCHER_COOLDOWN = 1.0
 HEAL_RATE = 8              # hp per second
 HEAL_REACH = 30
 HERB_HEAL = 1.5            # healers heal this much faster while there are herbs in store...
+# job skill: settlers get better at a job by doing it, up to level 10, then earn prestige stars
+JOB_NAMES = dict(idle="Idle", woodcutter="Woodcutter", builder="Builder", mason="Mason", miner="Miner", farmer="Farmer",
+                 guard="Guard", hunter="Hunter", smith="Smith", archer="Archer", healer="Healer", scout="Scout", baker="Baker",
+                 innkeeper="Innkeeper", merchant="Merchant", scholar="Scholar")
+SKILL_MAX = 10             # mastery level
+SKILL_XP = 25.0            # seconds of work from level 1 to 2; level L to L+1 takes SKILL_XP * L
+SKILL_PER_LEVEL = 0.04     # work speed (or strength) per level above 1: level 10 is +36%
+SKILL_STAR = 0.4           # each prestige star: +40%, kept for good (so a star never makes anyone worse)
+SKILL_STARS_MAX = 3
+SKILL_STAR_XP = 0.5        # each star makes the next climb 50% longer
+SKILL_FIT = 0.3            # how much a level counts when the colony picks who does a job (per level; a star = 10 levels)
 HERB_HP = 20               # ...using one herb per this much health mended
 CLAY_KEEP = 60             # masons dig clay (one in three) while stores are below this
 

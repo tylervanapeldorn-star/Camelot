@@ -19,6 +19,31 @@ TRADE_RECT = pygame.Rect(170, 150, 560, 330)
 PICK_RECT = pygame.Rect(8, S.TOP_BAR + 22, 290, 140)
 TECH_RECT = pygame.Rect(14, 44, 1022, 580)
 BRANCH_COL = [(150, 110, 60), (150, 160, 60), (170, 70, 60), (90, 110, 170)]
+TRAIT_WORDS = dict(bravery=("brave", "timid"), diligence=("hard-working", "lazy"), sociability=("outgoing", "shy"),
+                   temper=("hot-headed", "calm"), loyalty=("loyal", "fickle"), curiosity=("curious", "set in their ways"))
+DOING = dict(woodcutter="Cutting wood", builder="Building", mason="Quarrying", miner="Mining", farmer="Working the fields",
+             guard="On guard", hunter="Hunting", scout="Scouting the wilds", baker="Baking bread", innkeeper="Running the tavern",
+             merchant="Haggling at the market", scholar="Studying", smith="Forging weapons", archer="Watching for raiders",
+             healer="Tending the sick", idle="Wandering, looking for work")
+
+
+def person_doing(w, s):
+    if s.asleep:
+        return "Asleep at home"
+    if s.hidden:
+        return "Sheltering in the hall"
+    if s.on_break:
+        where = s.on_break[3]
+        return f"On a break at the {S.BUILDINGS[where]['name'].lower() if where in S.BUILDINGS else where}"
+    if s.loot:
+        return "Bringing a find home"
+    if s.carry:
+        return f"Carrying {s.carry} {s.carry_res} home"
+    if s.job == "builder" and s.target is not None and hasattr(s.target, "built"):
+        return f"Building the {S.BUILDINGS[s.target.kind]['name'].lower()}"
+    return DOING.get(s.job, "Busy")
+
+
 def skill_str(k):
     """'level 4', or 'level 10 (master)', or 'level 2, 1 star'."""
     if not k:
@@ -68,6 +93,9 @@ class Game:
         self.cam = [self.w.hall.x - VIEW_W / 2, self.w.hall.y - VIEW_H / 2]
         self.sel = None          # selected building kind
         self.pick = None         # placed building clicked on (upgrade card)
+        self.person = None       # settler clicked on (person card)
+        self.follow = False      # camera follows that person
+        self.person_rect = None
         self.speed_i = 0
         self.zoom = 1.0
         self.ws = None           # off-screen surface the world is drawn on, scaled for zoom
@@ -145,6 +173,8 @@ class Game:
             if ev.key == pygame.K_ESCAPE:
                 self.sel = None
                 self.pick = None
+                self.person = None
+                self.follow = False
                 self.trading = False
                 self.teching = False
             elif ev.key == pygame.K_k:
@@ -204,7 +234,15 @@ class Game:
                     self.painting = bool(S.BUILDINGS[self.sel].get("wall"))
                 elif self.pick and PICK_RECT.collidepoint(mx, my):
                     return
+                elif self.person and self.person_rect and self.person_rect.collidepoint(mx, my):
+                    return
                 elif self.in_view(mx, my):
+                    s = self.settler_at(*self.to_world(mx, my))
+                    if s:
+                        self.follow = self.follow and self.person is s
+                        self.person, self.pick = s, None
+                        return
+                    self.person, self.follow = None, False
                     b = w.building_at(*self.to_world(mx, my))
                     self.pick = b if b and b is not w.hall else None
             elif ev.button == 3:
@@ -243,7 +281,8 @@ class Game:
         if not self.paused and not self.help and not self.teching:
             for _ in range(SPEEDS[self.speed_i]):
                 self.w.update(dt, mv, act)
-        lx, ly = self.w.leader.x, self.w.leader.y
+        who = self.person if (self.follow and self.person) else self.w.leader
+        lx, ly = who.x, who.y
         vw, vh = self.view_size
         tx, ty = lx - vw / 2, ly - vh / 2
         self.cam[0] += (tx - self.cam[0]) * min(1, dt * 6)
@@ -444,6 +483,8 @@ class Game:
             if s.indoors:
                 continue
             sx, sy = self.to_screen(s.x, s.y)
+            if s is self.person:
+                pygame.draw.circle(scr, (255, 230, 140), (sx, sy), 10, 2)
             pygame.draw.circle(scr, (20, 20, 20), (sx, sy), 6)
             pygame.draw.circle(scr, S.JOB_COLORS[s.job], (sx, sy), 5)
             if s.carry:
@@ -782,6 +823,12 @@ class Game:
             self.pick = None
         if self.pick:
             self.draw_pick()
+        if self.person and self.person not in w.settlers:
+            self.flash(f"{self.person.name} is gone")
+            self.person, self.follow = None, False
+        self.person_rect = None
+        if self.person and not self.pick and not self.teching:
+            self.draw_person()
         if self.msg[1] > 0:
             self.text(self.msg[0], (PANEL_X // 2, S.TOP_BAR + 40), self.fb, COL["gold"], center=True)
         if self.trading:
@@ -804,6 +851,7 @@ class Game:
                 "SPACE (hold)   gather from nearby trees, rocks, berries",
                 "1-9, 0, L, B, F, O, I, Q, V, N, M, C  pick a building, click the map to place it, right-click to remove",
                 "Click a building, then Y to upgrade it (3 levels). Gardens, wells and statues make it cozier",
+                "Click a person  see their job, skill, mood, personality, family and friends (Follow keeps the camera on them)",
                 "Skill   people get better at a job by doing it (levels 1-10). Masters then earn prestige stars. Hover someone to see",
                 "Builders       construct sites and repair damage. Hold SPACE at a site to build it yourself",
                 "Walls          drag with the mouse to paint a line",
@@ -826,6 +874,66 @@ class Game:
                 f"Days survived: {w.day}   Raids: {w.stats['raids']}",
                 f"Foes defeated: {w.stats['kills']}   Settlers joined: {w.stats['settlers']}",
                 "", "Press R to start again"])
+
+    def settler_at(self, x, y):
+        near = [s for s in self.w.settlers if not s.indoors and dist2(s.x, s.y, x, y) < 144 / self.zoom]
+        return min(near, key=lambda o: dist2(o.x, o.y, x, y)) if near else None
+
+    def draw_person(self):
+        """Person card: who they are, what they're doing, skill, mood, personality and people."""
+        w, scr, s = self.w, self.screen, self.person
+        m, k = s.mind, s.skills.get(s.job)
+        by_id = {o.id: o for o in w.settlers}
+        rel = [(by_id[i], b) for i, b in (m.bonds.items() if m else []) if i in by_id]
+        partner = next((o for o, b in rel if b.partner), None)
+        kin = [o for o, b in rel if b.kin and not b.partner]
+        friends = sorted([(o, b) for o, b in rel if not b.partner and b.label in ("friend", "close friend")], key=lambda p: -p[1].affinity)
+        rivals = [o for o, b in rel if b.label == "rival"]
+        lines = []                                   # (text, colour)
+        lines.append((person_doing(w, s), (170, 200, 240)))
+        lines.append((f"Health {math.ceil(s.hp)}/{math.ceil(s.max_hp)}", COL["text"]))
+        if m:
+            word = "Happy" if m.mood >= 75 else "Content" if m.mood >= 55 else "Uneasy" if m.mood >= 35 else "Miserable"
+            lines.append((f"Mood {round(m.mood)}: {word}" + (", grieving" if m.grief > 5 else ""), COL["good"] if m.mood >= 55 else COL["bad"] if m.mood < 35 else COL["gold"]))
+        if s.job != "idle":
+            kk = k or [1, 0, 0]
+            done = kk[0] >= S.SKILL_MAX and kk[1] >= S.SKILL_STARS_MAX
+            pct = 100 if done else int(100 * kk[2] / w.skill_need(kk[0], kk[1]))
+            nxt = "fully prestiged" if done else (f"{pct}% to level {kk[0] + 1}" if kk[0] < S.SKILL_MAX else f"{pct}% to star {kk[1] + 1}")
+            lines.append((f"Skill {skill_str(kk)}, {nxt}. Works at x{w.skill(s):.2f}", (150, 200, 255)))
+        other = sorted(((v[1], v[0], j) for j, v in s.skills.items() if j != s.job and (v[0] > 1 or v[1])), reverse=True)[:3]
+        if other:
+            lines.append(("Also: " + ", ".join(f"{S.JOB_NAMES[j].lower()} {lv}" + (f" ({st} star)" if st else "") for st, lv, j in other), COL["dim"]))
+        if m:
+            words = [TRAIT_WORDS[t][0 if m.traits[t] >= 0.5 else 1] for t in S.TRAITS]
+            lines.append(("Personality: " + ", ".join(words), COL["text"]))
+            lines.append((f"Loves {S.JOB_NAMES[m.likes].lower()} work, dislikes {S.JOB_NAMES[m.dislikes].lower()} work. {m.quirk.capitalize()}.", COL["text"]))
+        home = ("the hall" if s.home is w.hall else "a hut") if s.home else None
+        lines.append((f"Lives in {home}" + (" (crowded)" if w.crowded(s.home) else "") if home else "No home yet", COL["text"]))
+        if partner or kin:
+            lines.append(((f"Partner: {partner.name}. " if partner else "") + (("Family: " + ", ".join(o.name for o in kin[:4])) if kin else ""), (245, 170, 190)))
+        if friends:
+            lines.append(("Friends: " + ", ".join(o.name + (" (close)" if b.label == "close friend" else "") for o, b in friends[:4]), COL["good"]))
+        if rivals:
+            lines.append(("Rivals: " + ", ".join(o.name for o in rivals[:4]), COL["bad"]))
+        for t, txt in (list(reversed(m.memories[-3:])) if m else []):
+            lines.append((f"- {txt[0].upper() + txt[1:]}", COL["dim"]))
+        r = pygame.Rect(8, S.TOP_BAR + 22, 340, 56 + 17 * len(lines))
+        self.person_rect = r
+        pygame.draw.rect(scr, (24, 22, 28), r)
+        pygame.draw.rect(scr, COL["gold"], r, 1)
+        pygame.draw.circle(scr, (20, 20, 20), (r.x + 22, r.y + 22), 13)
+        pygame.draw.circle(scr, S.JOB_COLORS[s.job], (r.x + 22, r.y + 22), 12)
+        self.text(s.name, (r.x + 42, r.y + 6), self.f, COL["gold"])
+        self.text(S.JOB_NAMES[s.job] + (f", level {k[0]}" + (f", {k[1]} star{'s' if k[1] > 1 else ''}" if k[1] else "") if k and s.job != "idle" else ""),
+                  (r.x + 42, r.y + 26), self.fs, COL["text"])
+        self.button((r.right - 24, r.y + 4, 20, 20), "x", lambda: (setattr(self, "person", None), setattr(self, "follow", False)), True, "Close (Esc)", font=self.fs)
+        self.button((r.right - 90, r.y + 4, 62, 20), "Following" if self.follow else "Follow", lambda: setattr(self, "follow", not self.follow), True,
+                    "Keep the camera on this person", selected=self.follow, font=self.fs)
+        y = r.y + 48
+        for txt, col in lines:
+            self.text(txt, (r.x + 10, y), self.fs, col)
+            y += 17
 
     def draw_pick(self):
         w, scr, b = self.w, self.screen, self.pick

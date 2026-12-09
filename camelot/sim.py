@@ -297,6 +297,8 @@ class World:
         self.rng.shuffle(self.name_pool)
         self._gen_nodes()
         self.hero_auto = True                  # the hero runs himself until you take control
+        self.hero_skills = set()               # the ruler's own skill tree (S.HERO_SKILLS)
+        self.hb = {}                           # summed skill buffs: ('me'|'town', key) -> value
         self.war, self.war_by = None, None     # rival camp your fighters are sent against, and who sent them
         self.rivals = Rivals(self)
         for _ in range(S.FINDS_START):
@@ -590,7 +592,7 @@ class World:
             t *= 0.7
         if res in ("clay", "iron", "gold") and self.has("deep_mines"):
             t *= 0.65
-        return t
+        return t / (1 + self.hb.get(("town", "gather"), 0.0))
 
     @property
     def carry_max(self):
@@ -604,7 +606,7 @@ class World:
 
     @property
     def farm_time(self):
-        return S.FARM_TIME * (0.6 if self.has("rotation") else 1.0) / self.work_mult
+        return S.FARM_TIME * (0.6 if self.has("rotation") else 1.0) / self.work_mult / (1 + self.hb.get(("town", "farm"), 0.0))
 
     def slots(self, kind):
         if kind == "farm" and self.has("plough"):
@@ -635,7 +637,7 @@ class World:
         k = s.skills.setdefault(s.job, [1, 0, 0.0])
         if k[0] >= S.SKILL_MAX and k[1] >= S.SKILL_STARS_MAX:
             return
-        k[2] += dt * (1.5 if self.has("schooling") else 1.0)
+        k[2] += dt * (1.5 if self.has("schooling") else 1.0) * (1 + self.hb.get(("town", "xp"), 0.0))
         need = self.skill_need(k[0], k[1])
         if k[2] < need:
             return
@@ -672,11 +674,11 @@ class World:
 
     @property
     def research_mult(self):
-        return 1 + S.SCHOLAR_BOOST * self.skilled("scholar")
+        return (1 + S.SCHOLAR_BOOST * self.skilled("scholar")) * (1 + self.hb.get(("town", "research"), 0.0))
 
     @property
     def merchant_mult(self):
-        return S.MERCHANT_PRICE * min(S.MERCHANT_MAX, self.skilled("merchant")) + (0.15 if self.has("trade_routes") else 0.0)
+        return S.MERCHANT_PRICE * min(S.MERCHANT_MAX, self.skilled("merchant")) + (0.15 if self.has("trade_routes") else 0.0) + self.hb.get(("town", "trade"), 0.0)
 
     @property
     def guard_mult(self):
@@ -684,11 +686,11 @@ class World:
 
     @property
     def shot_mult(self):
-        return 1.3 if self.has("fletching") else 1.0
+        return (1.3 if self.has("fletching") else 1.0) * (1 + self.hb.get(("town", "tower"), 0.0))
 
     @property
     def shot_reach(self):
-        return 40 if self.has("fletching") else 0
+        return (40 if self.has("fletching") else 0) + self.hb.get(("town", "reach"), 0)
 
     @property
     def drill_hp(self):
@@ -713,7 +715,7 @@ class World:
         elif tid == "chivalry":
             L = self.leader
             frac = L.hp / L.max_hp
-            L.max_hp = 200 + S.HERO_HP_PER * (L.level - 1)
+            L.max_hp = self.hero_base_hp()
             if L.alive:
                 L.hp = L.max_hp * frac
         self.fx("ring", x=self.hall.x, y=self.hall.y, r=120, ttl=0.8)
@@ -747,7 +749,7 @@ class World:
     @property
     def arms_bonus(self):
         """Damage multiplier from smiths working at forges."""
-        return (1.0 + S.SMITH_BONUS * min(S.SMITH_MAX + self.levels("forge"), self.skilled("smith"))) * (1.0 + self.bell_bonus())
+        return (1.0 + S.SMITH_BONUS * min(S.SMITH_MAX + self.levels("forge"), self.skilled("smith"))) * (1.0 + self.bell_bonus()) * (1 + self.hb.get(("town", "fight"), 0.0))
 
     def bell_level(self):
         return max((b.level for b in self.buildings if b.kind == "belltower" and b.built), default=0)
@@ -874,7 +876,7 @@ class World:
         """Push a construction site forward; finishes it when the work is done."""
         if b.built:
             return
-        step = min(amount * (1.5 if self.has("guilds") else 1.0) * (1.4 if self.has("engineering") else 1.0) * self.work_mult,
+        step = min(amount * (1.5 if self.has("guilds") else 1.0) * (1.4 if self.has("engineering") else 1.0) * self.work_mult * (1 + self.hb.get(("town", "build"), 0.0)),
                    b.work - b.progress)
         b.progress += step
         b.hp = min(b.max_hp, b.hp + b.max_hp * (1 - S.SITE_START_HP) * step / b.work)
@@ -1179,7 +1181,9 @@ class World:
         L.title = "Queen" if L.name in S.FEMININE_NAMES else "King"
         L.reign += 1
         L.level, L.xp = keep, 0.0
-        L.max_hp = (200 if self.has("chivalry") else S.LEADER_HP) + S.HERO_HP_PER * (keep - 1)
+        self.hero_skills.clear()
+        self.hero_recalc()
+        L.max_hp = self.hero_base_hp()
         L.hp, L.respawn = L.max_hp, 0.0
         L.goal = None
         self.stats["reigns"] = L.reign
@@ -1245,7 +1249,7 @@ class World:
 
     def arrival_interval(self):
         v = S.ARRIVAL_BASE - 3.0 * self.tier - self.levels("tavern", lambda x: 5.0 + 4.0 * x)
-        return max(S.ARRIVAL_MIN, v) * (0.75 if self.has("tales") else 1.0) * self.cozy_spec["arrive"]
+        return max(S.ARRIVAL_MIN, v) * (0.75 if self.has("tales") else 1.0) * self.cozy_spec["arrive"] / (1 + self.hb.get(("town", "arrive"), 0.0))
 
     def job_fit(self, s, job):
         """How well a settler suits a job, from their personality."""
@@ -1494,10 +1498,11 @@ class World:
             return
         rest = s.asleep or s.hidden or s.on_break is not None or \
             (getattr(s, "falling_back", False) and dist(s.x, s.y, self.hall.x, self.hall.y) < 110)
+        k = 1 + self.hb.get(("town", "heal"), 0.0)
         if rest:
-            s.hp = min(s.max_hp, s.hp + S.REST_HEAL * dt)
+            s.hp = min(s.max_hp, s.hp + S.REST_HEAL * k * dt)
         elif self.time - getattr(s, "hurt_t", -99.0) > S.CALM_T:
-            s.hp = min(s.max_hp, s.hp + S.IDLE_HEAL * dt)
+            s.hp = min(s.max_hp, s.hp + S.IDLE_HEAL * k * dt)
 
     def fall_back(self, s, dt):
         """Badly hurt guards and archers go back to the hall to mend, then return. True while they do."""
@@ -2245,11 +2250,63 @@ class World:
 
     @property
     def hero_dmg(self):
-        return S.LEADER_DAMAGE * (1.5 if self.has("chivalry") else 1.0) * (1 + S.HERO_DMG_PER * (self.leader.level - 1))
+        return S.LEADER_DAMAGE * (1.5 if self.has("chivalry") else 1.0) * (1 + S.HERO_DMG_PER * (self.leader.level - 1)) \
+            * (1 + self.hb.get(("me", "dmg"), 0.0))
 
     @property
     def hero_work(self):
-        return 1 + S.HERO_WORK_PER * (self.leader.level - 1)
+        return (1 + S.HERO_WORK_PER * (self.leader.level - 1)) * (1 + self.hb.get(("me", "work"), 0.0))
+
+    # ------------------------------------------------------------ the hero's skill tree
+    def hero_base_hp(self):
+        L = self.leader
+        return (200 if self.has("chivalry") else S.LEADER_HP) + S.HERO_HP_PER * (L.level - 1) + self.hb.get(("me", "hp"), 0)
+
+    def hero_points(self):
+        """Unspent skill points: one per level after the first."""
+        return self.leader.level - 1 - sum(S.HERO_SKILLS[k]["cost"] for k in self.hero_skills)
+
+    def hero_recalc(self):
+        self.hb = {}
+        for k in self.hero_skills:
+            sp = S.HERO_SKILLS[k]
+            for side in ("me", "town"):
+                for key, v in sp[side].items():
+                    self.hb[(side, key)] = self.hb.get((side, key), 0) + v
+
+    def hero_skill_state(self, sid):
+        """'have', 'ready' (can learn now), 'locked' (needs the skill before it or a higher level) or 'poor' (not enough points)."""
+        if sid in self.hero_skills:
+            return "have"
+        sp = S.HERO_SKILLS[sid]
+        prev = [k for k, v in S.HERO_SKILLS.items() if v["branch"] == sp["branch"] and v["tier"] == sp["tier"] - 1]
+        if (prev and prev[0] not in self.hero_skills) or self.leader.level < sp["lvl"]:
+            return "locked"
+        return "ready" if self.hero_points() >= sp["cost"] else "poor"
+
+    def hero_learn(self, sid):
+        if self.hero_skill_state(sid) != "ready":
+            return False
+        L = self.leader
+        self.hero_skills.add(sid)
+        old = self.hb.get(("me", "hp"), 0)
+        self.hero_recalc()
+        gain = self.hb.get(("me", "hp"), 0) - old
+        L.max_hp += gain
+        if L.alive:
+            L.hp = min(L.max_hp, L.hp + gain)
+        self.say(f"{L.title} {L.name} learns {S.HERO_SKILLS[sid]['name']}.", "good")
+        self.fx("ring", x=L.x, y=L.y, r=30, ttl=0.8)
+        return True
+
+    def hero_auto_learn(self):
+        """On his own, the hero spends his points at dawn: cheapest first, spreading across the branches."""
+        while True:
+            ready = [k for k in S.HERO_SKILLS if self.hero_skill_state(k) == "ready"]
+            if not ready:
+                return
+            have = [sum(1 for h in self.hero_skills if S.HERO_SKILLS[h]["branch"] == b) for b in range(len(S.HERO_BRANCHES))]
+            self.hero_learn(min(ready, key=lambda k: (S.HERO_SKILLS[k]["cost"], have[S.HERO_SKILLS[k]["branch"]], S.HERO_SKILLS[k]["branch"])))
 
     def hero_goal_ok(self, g):
         if g is None:
@@ -2357,11 +2414,13 @@ class World:
         if L.hp < L.max_hp and self.time - getattr(L, "hurt_t", -99.0) > S.CALM_T:
             near = dist(L.x, L.y, self.hall.x, self.hall.y) < 110
             L.hp = min(L.max_hp, L.hp + (S.REST_HEAL if near else S.IDLE_HEAL) * dt)
+        if L.hp < L.max_hp and self.hb.get(("me", "regen")):
+            L.hp = min(L.max_hp, L.hp + self.hb[("me", "regen")] * dt)
         dx, dy = move
         n = math.hypot(dx, dy)
         if n:
             L.facing = math.atan2(dy, dx)
-            sp = S.LEADER_SPEED * (1 + S.HERO_SPEED_PER * (L.level - 1))
+            sp = S.LEADER_SPEED * (1 + S.HERO_SPEED_PER * (L.level - 1)) * (1 + self.hb.get(("me", "speed"), 0.0))
             nx, ny = L.x + dx / n * sp * dt, L.y + dy / n * sp * dt
             if self.blocking(L.x, L.y, 9) is not None:
                 self.unstick(L)            # something got built on top of us
@@ -2553,6 +2612,7 @@ class World:
         gold += round(S.MERCHANT_GOLD * self.skilled("merchant") * bank)
         if self.has("coinage"):
             gold += self.pop
+        gold = round(gold * (1 + self.hb.get(("town", "gold"), 0.0)))
         self.res["gold"] += gold
         self.used["food"] = self.used.get("food", 0) + min(eaten, self.res["food"])
         self.note_made("gold", gold)
@@ -2579,6 +2639,8 @@ class World:
             self.say(f"Famine! {leave} settler(s) left in the night.", "bad")
         self.births()
         self.royal_dawn()
+        if self.hero_auto:
+            self.hero_auto_learn()
         if self.tier == len(S.TIERS) - 1 and self.stats["raids"] > 0:
             self.state = "won"
             self.say("Camelot stands. Your people have built a castle.", "good")

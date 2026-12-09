@@ -609,3 +609,41 @@ TECHS = {
 # children are not a job you can give out, but they have a colour and a name
 JOB_COLORS["child"] = (250, 200, 215)
 JOB_NAMES["child"] = "Child"
+
+# ---------------------------------------------------------------- the hero's own skill tree
+# One skill point per hero level after the first. Each skill needs the one before it in its
+# branch and a hero level. "me" buffs the hero himself, "town" is a passive for the whole colony.
+#   me:   dmg (x), hp (+), work (x), speed (x), regen (+hp/s)
+#   town: fight (fighter damage x), tower (tower/hall shots x), reach (+tower range), build (x),
+#         gather (x), farm (x), mood (+), arrive (arrivals x faster), gold (dawn gold x),
+#         xp (job xp x), heal (healing x), research (x), trade (x)
+HERO_BRANCHES = ["Warlord", "Steward", "Sovereign"]
+HERO_BRANCH_COLORS = [(220, 90, 80), (190, 150, 90), (235, 200, 90)]
+HERO_SKILLS = {
+    # Warlord
+    "sword_arm":   dict(name="Sword Arm",     branch=0, tier=1, cost=1, lvl=2,  me=dict(dmg=0.20),            town=dict(fight=0.05)),
+    "iron_hide":   dict(name="Iron Hide",     branch=0, tier=2, cost=1, lvl=4,  me=dict(hp=60),               town=dict(heal=0.15)),
+    "rally":       dict(name="Rallying Cry",  branch=0, tier=3, cost=1, lvl=6,  me=dict(speed=0.10),          town=dict(fight=0.08)),
+    "eagle_eye":   dict(name="Eagle Eye",     branch=0, tier=4, cost=2, lvl=9,  me=dict(dmg=0.10),            town=dict(tower=0.15, reach=25)),
+    "battle_scar": dict(name="Battle-Hardened", branch=0, tier=5, cost=2, lvl=13, me=dict(hp=80, regen=2.0),  town=dict(heal=0.25)),
+    "dragonslayer":dict(name="Dragonslayer",  branch=0, tier=6, cost=3, lvl=17, me=dict(dmg=0.40),            town=dict(fight=0.12, tower=0.10)),
+    # Steward
+    "strong_back": dict(name="Strong Back",   branch=1, tier=1, cost=1, lvl=2,  me=dict(work=0.20),           town=dict(build=0.10)),
+    "woodsman":    dict(name="Woodsman",      branch=1, tier=2, cost=1, lvl=4,  me=dict(speed=0.05),          town=dict(gather=0.08)),
+    "foreman":     dict(name="Foreman",       branch=1, tier=3, cost=1, lvl=6,  me=dict(work=0.15),           town=dict(build=0.15)),
+    "harvest":     dict(name="Harvest Lord",  branch=1, tier=4, cost=2, lvl=9,  me=dict(),                    town=dict(farm=0.15, gather=0.05)),
+    "mason":       dict(name="Master Mason",  branch=1, tier=5, cost=2, lvl=13, me=dict(work=0.30),           town=dict(build=0.20)),
+    "golden_age":  dict(name="Golden Age",    branch=1, tier=6, cost=3, lvl=17, me=dict(work=0.20),           town=dict(gather=0.10, farm=0.10, build=0.10)),
+    # Sovereign
+    "charm":       dict(name="Charm",         branch=2, tier=1, cost=1, lvl=2,  me=dict(regen=0.5),           town=dict(mood=4)),
+    "patron":      dict(name="Patron",        branch=2, tier=2, cost=1, lvl=4,  me=dict(),                    town=dict(xp=0.20)),
+    "open_gates":  dict(name="Open Gates",    branch=2, tier=3, cost=1, lvl=6,  me=dict(),                    town=dict(arrive=0.15)),
+    "treasurer":   dict(name="Treasurer",     branch=2, tier=4, cost=2, lvl=9,  me=dict(),                    town=dict(gold=0.25, trade=0.10)),
+    "scholar_king":dict(name="Scholar King",  branch=2, tier=5, cost=2, lvl=13, me=dict(),                    town=dict(research=0.25, xp=0.15)),
+    "beloved":     dict(name="Beloved",       branch=2, tier=6, cost=3, lvl=17, me=dict(hp=40),               town=dict(mood=8, arrive=0.10)),
+}
+HERO_ME_TEXT = dict(dmg="+{:.0%} damage", hp="+{:.0f} health", work="+{:.0%} work speed", speed="+{:.0%} speed", regen="+{:.1f} health/s")
+HERO_TOWN_TEXT = dict(fight="fighters +{:.0%} dmg", tower="towers +{:.0%} dmg", reach="towers +{:.0f} range",
+                      build="building +{:.0%}", gather="gathering +{:.0%}", farm="farms +{:.0%}", mood="+{:.0f} mood for all",
+                      arrive="arrivals +{:.0%} faster", gold="+{:.0%} dawn gold", xp="job xp +{:.0%}",
+                      heal="healing +{:.0%}", research="research +{:.0%}", trade="trade prices +{:.0%}")

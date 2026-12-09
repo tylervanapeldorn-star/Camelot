@@ -135,6 +135,9 @@ class Game:
         self.watch_hero = False  # camera follows the hero while he runs himself
         self.person_rect = None
         self.person_tab = "about"   # person card tab: about | family
+        self.hero_card = False      # the hero's own card
+        self.hero_tab = "about"     # hero card tab: about | skills
+        self.hero_rect = None
         self.speed_i = 0
         self.zoom = 1.0
         self.ws = None           # off-screen surface the world is drawn on, scaled for zoom
@@ -215,6 +218,7 @@ class Game:
                 self.sel = None
                 self.pick = None
                 self.person = None
+                self.hero_card = False
                 self.camp = None
                 self.follow = False
                 self.trading = False
@@ -291,19 +295,26 @@ class Game:
                     return
                 elif self.person and self.person_rect and self.person_rect.collidepoint(mx, my):
                     return
+                elif self.hero_card and self.hero_rect and self.hero_rect.collidepoint(mx, my):
+                    return
                 elif self.camp and self.camp_rect and self.camp_rect.collidepoint(mx, my):
                     return
                 elif self.in_view(mx, my):
                     self.camp = w.rivals.at(*self.to_world(mx, my), 14)
                     if self.camp:
-                        self.person, self.pick, self.follow = None, None, False
+                        self.person, self.pick, self.follow, self.hero_card = None, None, False, False
                         return
-                    s = self.settler_at(*self.to_world(mx, my))
+                    wx, wy = self.to_world(mx, my)
+                    L = w.leader
+                    if L.alive and dist2(L.x, L.y, wx, wy) < 256 / self.zoom:
+                        self.open_hero()
+                        return
+                    s = self.settler_at(wx, wy)
                     if s:
                         self.follow = self.follow and self.person is s
-                        self.person, self.pick = s, None
+                        self.person, self.pick, self.hero_card = s, None, False
                         return
-                    self.person, self.follow = None, False
+                    self.person, self.follow, self.hero_card = None, False, False
                     b = w.building_at(*self.to_world(mx, my))
                     self.pick = b if b and b is not w.hall else None
             elif ev.button == 3:
@@ -723,6 +734,12 @@ class Game:
         pygame.draw.rect(self.screen, (20, 20, 20), (x - 1, y - 1, wd + 2, 5))
         pygame.draw.rect(self.screen, color, (x, y, int(wd * max(0, min(1, frac))), 3))
 
+    def open_hero(self, tab=None):
+        self.hero_card = True
+        self.person, self.pick, self.camp, self.follow = None, None, None, False
+        if tab:
+            self.hero_tab = tab
+
     def toggle_hero(self):
         w = self.w
         w.hero_auto = not w.hero_auto
@@ -884,12 +901,16 @@ class Game:
                     selected=st.auto_build, font=self.fs)
         y += 25
         L = w.leader
-        self.button((PANEL_X + 10, y, 150, 21), "Hero: " + ("on his own" if w.hero_auto else "you lead"), self.toggle_hero, True,
+        self.button((PANEL_X + 10, y, 104, 21), "Hero: " + ("auto" if w.hero_auto else "you lead"), self.toggle_hero, True,
                     "(Enter) Take control of your hero, or let him act on his own. He levels up from what he does either way",
                     selected=not w.hero_auto, font=self.fs)
-        self.button((PANEL_X + 164, y, 58, 21), "Watch", lambda: setattr(self, "watch_hero", not self.watch_hero), w.hero_auto,
+        self.button((PANEL_X + 118, y, 50, 21), "Watch", lambda: setattr(self, "watch_hero", not self.watch_hero), w.hero_auto,
                     "Keep the camera on your hero while he acts on his own (WASD looks around otherwise)",
                     selected=self.watch_hero and w.hero_auto, font=self.fs)
+        pts = w.hero_points()
+        self.button((PANEL_X + 172, y, 50, 21), f"Skills{' ' + str(pts) if pts else ''}", lambda: self.open_hero("skills"), True,
+                    "Your hero's card and his own skill tree (or click him)" + (f": {pts} point{'s' if pts > 1 else ''} to spend" if pts else ""),
+                    selected=self.hero_card, font=self.fs)
         y += 24
         pct = 100 if L.level >= S.HERO_MAX else int(100 * L.xp / w.hero_need(L.level))
         what = ("Dead, back soon" if not L.alive else L.doing) if w.hero_auto else "Under your command"
@@ -987,6 +1008,9 @@ class Game:
         self.person_rect = None
         if self.person and not self.pick and not self.teching:
             self.draw_person()
+        self.hero_rect = None
+        if self.hero_card and not self.pick and not self.person and not self.teching:
+            self.draw_hero()
         if self.camp and not self.camp.alive:
             self.camp = None
         self.camp_rect = None
@@ -1253,6 +1277,94 @@ class Game:
         for txt, col in lines:
             self.text(txt, (r.x + 10, y), self.fs, col)
             y += 17
+
+    def draw_hero(self):
+        """Hero card: About (who he is, his stats and buffs) and Skills (his own tree of personal buffs and colony passives)."""
+        w, scr, L = self.w, self.screen, self.w.leader
+        skills = self.hero_tab == "skills"
+        nb = len(S.HERO_BRANCHES)
+        tiers = max(v["tier"] for v in S.HERO_SKILLS.values())
+        lines = []
+        if not skills:
+            pct = 100 if L.level >= S.HERO_MAX else int(100 * L.xp / w.hero_need(L.level))
+            what = ("Fallen, back soon" if not L.alive else L.doing) if w.hero_auto else "Under your command"
+            lines.append((what, (170, 200, 240)))
+            lines.append((f"Level {L.level}/{S.HERO_MAX}" + ("" if L.level >= S.HERO_MAX else f", {pct}% to level {L.level + 1}")
+                          + f". Learned {int(L.xp_self)} xp on his own, {int(L.xp_you)} under you", (200, 190, 240)))
+            lines.append((f"Health {math.ceil(max(0, L.hp))}/{math.ceil(L.max_hp)}. Damage {w.hero_dmg:.0f}. Works x{w.hero_work:.2f}", COL["text"]))
+            c = w.consort
+            lines.append((f"Age {int(L.age)}, reign {L.reign}. " + (f"Wed to {w.plain_name(c)} on day {L.wed_day}" if c else "Unwed"), COL["text"]))
+            hs = w.heirs()
+            if hs:
+                lines.append(("Heirs: " + ", ".join(w.plain_name(h) for h in hs[:4]), (230, 200, 120)))
+            pts = w.hero_points()
+            lines.append((f"{len(w.hero_skills)} skills learned, {pts} point{'s' if pts != 1 else ''} to spend" +
+                          (" (he spends them himself at dawn)" if pts and w.hero_auto else ""), COL["gold"] if pts else COL["dim"]))
+            me = [S.HERO_ME_TEXT[k].format(v) for (side, k), v in sorted(w.hb.items()) if side == "me"]
+            town = [S.HERO_TOWN_TEXT[k].format(v) for (side, k), v in sorted(w.hb.items()) if side == "town"]
+            for i in range(0, max(1, len(me)), 3):
+                lines.append((("Himself: " if i == 0 else "    ") + (", ".join(me[i:i + 3]) if me else "no skills yet"), COL["good"] if me else COL["dim"]))
+            for i in range(0, max(1, len(town)), 3):
+                lines.append((("Colony: " if i == 0 else "    ") + (", ".join(town[i:i + 3]) if town else "no passives yet"), COL["good"] if town else COL["dim"]))
+            r = pygame.Rect(8, S.TOP_BAR + 22, 430, 76 + 17 * len(lines))
+        else:
+            r = pygame.Rect(8, S.TOP_BAR + 22, 430, 76 + 40 + tiers * 46 + 4)
+        self.hero_rect = r
+        pygame.draw.rect(scr, (24, 22, 28), r)
+        pygame.draw.rect(scr, COL["gold"], r, 1)
+        pygame.draw.circle(scr, (20, 20, 20), (r.x + 22, r.y + 22), 13)
+        pygame.draw.circle(scr, (235, 200, 90), (r.x + 22, r.y + 22), 12)
+        self.text(f"{L.title} {L.name}", (r.x + 42, r.y + 6), self.f, COL["gold"])
+        self.text(f"Your hero, level {L.level}", (r.x + 42, r.y + 26), self.fs, COL["text"])
+        self.button((r.right - 24, r.y + 4, 20, 20), "x", lambda: setattr(self, "hero_card", False), True, "Close (Esc)", font=self.fs)
+        self.button((r.right - 90, r.y + 4, 62, 20), "Watching" if self.watch_hero else "Watch", lambda: setattr(self, "watch_hero", not self.watch_hero),
+                    w.hero_auto, "Keep the camera on your hero", selected=self.watch_hero and w.hero_auto, font=self.fs)
+        pts = w.hero_points()
+        for i, (tab, label) in enumerate((("about", "About"), ("skills", f"Skills ({pts})" if pts else "Skills"))):
+            self.button((r.x + 10 + i * 96, r.y + 46, 92, 20), label, lambda tab=tab: setattr(self, "hero_tab", tab), True,
+                        "", selected=self.hero_tab == tab, font=self.fs)
+        y = r.y + 72
+        if not skills:
+            for txt, col in lines:
+                self.text(txt, (r.x + 10, y), self.fs, col)
+                y += 17
+            return
+        self.text(f"{pts} point{'s' if pts != 1 else ''} to spend (one per level). Skills buff him and the colony",
+                  (r.x + 10, y), self.fs, COL["gold"] if pts else COL["dim"])
+        y += 20
+        cw = (r.w - 20) // nb
+        for b, bname in enumerate(S.HERO_BRANCHES):
+            col = S.HERO_BRANCH_COLORS[b]
+            x = r.x + 10 + b * cw
+            self.text(bname, (x + cw // 2, y), self.fs, col, center=True)
+        y += 20
+        for sid, sp in S.HERO_SKILLS.items():
+            b = sp["branch"]
+            col = S.HERO_BRANCH_COLORS[b]
+            box = pygame.Rect(r.x + 10 + b * cw + 3, y + (sp["tier"] - 1) * 46, cw - 6, 40)
+            if sp["tier"] > 1:
+                pygame.draw.line(scr, col if sid in w.hero_skills else (70, 66, 74), (box.centerx, box.y - 6), (box.centerx, box.y), 2)
+            st = w.hero_skill_state(sid)
+            fx = [S.HERO_ME_TEXT[k].format(v) for k, v in sp["me"].items()]
+            tx = [S.HERO_TOWN_TEXT[k].format(v) for k, v in sp["town"].items()]
+            tip = f"{sp['name']} ({S.HERO_BRANCHES[b]}). Hero: {', '.join(fx) or 'nothing'}. Colony: {', '.join(tx)}. " + \
+                  {"have": "Learned", "ready": f"Click to learn ({sp['cost']} point{'s' if sp['cost'] > 1 else ''})",
+                   "poor": f"Needs {sp['cost']} points", "locked": f"Needs hero level {sp['lvl']} and the skill above it"}[st]
+            if st == "ready":
+                self.button(box, "", lambda sid=sid: w.hero_learn(sid), True, tip)
+                pygame.draw.rect(scr, col, box, 2, border_radius=4)
+            else:
+                bg = tuple(int(c * 0.35) for c in col) if st == "have" else (34, 32, 38)
+                pygame.draw.rect(scr, bg, box, border_radius=4)
+                pygame.draw.rect(scr, col if st == "have" else (70, 66, 74), box, 1, border_radius=4)
+                if box.collidepoint(self.mouse_pos()):
+                    self.tooltip = tip
+            tc = COL["gold"] if st == "have" else COL["text"] if st in ("ready", "poor") else COL["dim"]
+            self.text(sp["name"], (box.centerx, box.y + 5), self.fs, tc, center=True)
+            sub = (tx[0] if tx else "") if st == "have" else f"Lvl {sp['lvl']}, {sp['cost']} pt{'s' if sp['cost'] > 1 else ''}"
+            while self.fs.size(sub)[0] > box.w - 6:
+                sub = sub[:-2]
+            self.text(sub, (box.centerx, box.y + 21), self.fs, col if st != "locked" else COL["dim"], center=True)
 
     def draw_tree(self, r, y, s, rows, links, other):
         """Family tree tab: one row per generation, lines from parents to children. Click someone to see them."""

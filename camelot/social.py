@@ -187,6 +187,7 @@ class Society:
             mood += S.PALACE_MOOD
         mood -= m.grief * 0.5
         mood += s.cheer
+        mood += w.hb.get(("town", "mood"), 0)
         if w.has("festivals"):
             mood += 8
         if w.phase == "night" and w.raid_info:

@@ -83,6 +83,21 @@ JOB_TIP = dict(woodcutter="Cut trees for wood", builder="Build sites, repair dam
                bladesmith="Forge weapons for guards from 2 iron and 1 plank. Needs a Weaponsmith (2 each)",
                armorer="Make armor for guards and archers from 2 iron and 1 cloth. Needs an Armorsmith (2 each)")
 SPEEDS = [1, 2, 4, 8]
+# the Build menu: buildings sorted into groups, opened from the Build button at the bottom
+BUILD_GROUPS = [("Homes & town", ["hut", "tavern", "market", "school", "chapel", "garden", "well", "statue"]),
+                ("Food", ["farm", "lodge", "bakery", "pasture", "brewery"]),
+                ("Industry", ["storehouse", "mine", "sawmill", "brickworks", "weavery", "workshop", "scoutcamp", "outpost"]),
+                ("Military", ["palisade", "stonewall", "tower", "barracks", "range", "forge", "fletchery", "weaponsmith", "armorsmith"])]
+for _k in S.BUILDINGS:                    # anything new lands in Industry
+    if not any(_k in g[1] for g in BUILD_GROUPS):
+        BUILD_GROUPS[2][1].append(_k)
+BMENU_COLS, BMENU_BW, BMENU_BH = 3, 190, 46
+
+
+def build_menu_rect():
+    rows = -(-max(len(g[1]) for g in BUILD_GROUPS) // BMENU_COLS)
+    h = 44 + rows * (BMENU_BH + 6) + 28
+    return pygame.Rect(8, S.SCREEN_H - S.BOTTOM_BAR - h - 4, 600, h)
 
 
 def dist2(ax, ay, bx, by):
@@ -190,6 +205,7 @@ class Game:
         w = self.w
         if ev.type == pygame.KEYDOWN:
             if ev.key == pygame.K_ESCAPE:
+                self.build_open = False
                 self.sel = None
                 self.pick = None
                 self.person = None
@@ -252,6 +268,10 @@ class Game:
                         return
                 if self.teching:
                     return
+                if getattr(self, "build_open", False):
+                    if build_menu_rect().collidepoint(mx, my):
+                        return
+                    self.build_open = False          # a click outside closes it
                 if self.econ and ECON_RECT.collidepoint(mx, my):
                     return
                 if self.trading and TRADE_RECT.collidepoint(mx, my):
@@ -754,29 +774,22 @@ class Game:
             self.button((PANEL_X + 48 + i * 44, 5, 40, 24), f"x{sp}", lambda i=i: self.set_speed(i), True,
                         "Game speed (TAB cycles)", selected=(self.speed_i == i and not self.paused), font=self.fs)
 
-        # bottom build bar
+        # bottom strip: the Build button, and what you're placing
         by = S.SCREEN_H - S.BOTTOM_BAR
-        pygame.draw.rect(scr, COL["ui"], (0, by, S.SCREEN_W, S.BOTTOM_BAR))
-        per_row = (len(S.BUILDINGS) + 1) // 2
-        bw = (PANEL_X - 20) // per_row
-        bh = (S.BOTTOM_BAR - 12) // 2
-        for i, (k, spec) in enumerate(S.BUILDINGS.items()):
-            locked = spec["tier"] > w.tier
-            cost = w.build_cost(k)
-            afford = w.can_afford(cost)
-            rect = (10 + (i % per_row) * bw, by + 4 + (i // per_row) * (bh + 4), bw - 6, bh)
-            def cb(k=k):
-                self.sel = None if self.sel == k else k
-            self.button(rect, "", cb, not locked, f"{spec['name']}: {spec['desc']}", selected=(self.sel == k))
-            rr = pygame.Rect(rect)
-            tc = COL["dim"] if locked else COL["text"]
-            self.text(f"{spec['key']} {spec['name']}".strip(), (rr.x + 6, rr.y + 3), self.fs, tc)
-            if locked:
-                self.text(f"needs {S.TIERS[spec['tier']]['name']}", (rr.x + 6, rr.y + 20), self.fs, COL["bad"])
-            else:
-                cs = " ".join(f"{v}{k[0]}" for k, v in cost.items())
-                self.text(cs, (rr.x + 6, rr.y + 20), self.fs, COL["good"] if afford else COL["bad"])
-            pygame.draw.rect(scr, spec["color"], (rr.right - 16, rr.y + 22, 10, 10))
+        pygame.draw.rect(scr, COL["ui"], (0, by, PANEL_X, S.BOTTOM_BAR))
+        opened = getattr(self, "build_open", False)
+        self.button((8, by + 3, 124, S.BOTTOM_BAR - 6), "Build  v" if opened else "Build  ^",
+                    lambda: setattr(self, "build_open", not getattr(self, "build_open", False)), True,
+                    "Open the build menu (hotkeys like 1 Hut, 2 Farm still work)", selected=opened)
+        if self.sel:
+            spec, cost = S.BUILDINGS[self.sel], w.build_cost(self.sel)
+            pygame.draw.rect(scr, spec["color"], (142, by + 9, 12, 12))
+            msg = f"Placing {spec['name']}: {self.cost_str(cost)}.  Click the map to place it" + \
+                  (" (drag for a line)" if spec.get("wall") else "") + ", right-click or Esc to stop"
+            self.text(msg, (160, by + 7), self.fs, COL["text"] if w.can_afford(cost) else COL["bad"])
+        else:
+            self.text("Pick a building from the Build menu, or press its hotkey.  Click a building or person to see more.",
+                      (142, by + 7), self.fs, COL["dim"])
 
         # right panel
         pygame.draw.rect(scr, COL["ui"], (PANEL_X, S.TOP_BAR, S.SIDE_PANEL, S.SCREEN_H - S.TOP_BAR))
@@ -925,6 +938,8 @@ class Game:
             self.draw_camp_card()
         if self.msg[1] > 0:
             self.text(self.msg[0], (PANEL_X // 2, S.TOP_BAR + 40), self.fb, COL["gold"], center=True)
+        if getattr(self, "build_open", False) and not self.teching:
+            self.draw_build_menu()
         if self.trading:
             self.draw_trade()
         if self.econ:
@@ -945,7 +960,7 @@ class Game:
                 "Rival camps grow out in the wilds and send warbands every few nights. Click one to send your fighters to burn it.", "",
                 "WASD / arrows  move your leader (auto-attacks nearby foes)",
                 "SPACE (hold)   gather from nearby trees, rocks, berries",
-                "1-9, 0, L, B, F, O, I, Q, Z, V, N, M, C  pick a building, click the map to place it, right-click to remove",
+                "Build (bottom left) or hotkeys 1-9, 0, L, B, F, O, I, Q, Z, V, N, M, C  pick a building, click the map to place it",
                 "Click a building, then Y to upgrade it (3 levels). Gardens, wells and statues make it cozier",
                 "Outpost (Z)    claims land away from the hall: build inside its ring, drop off goods, it shoots raiders",
                 "Click a person  see their job, skill, mood, personality, family and friends (Follow keeps the camera on them)",
@@ -1173,6 +1188,47 @@ class Game:
                   COL["good"] if w.can_afford(cost) else COL["bad"])
         self.button((x, r.bottom - 30, r.w - 20, 24), f"[Y] Upgrade to level {b.level + 1}", self.upgrade_pick,
                     err is None, err or "Upgrade this building", font=self.fs)
+
+    def draw_build_menu(self):
+        """A tab per group, a button per building with its hotkey and cost."""
+        w, scr = self.w, self.screen
+        r = build_menu_rect()
+        tab = getattr(self, "build_tab", 0)
+        pygame.draw.rect(scr, (24, 22, 28), r, border_radius=6)
+        pygame.draw.rect(scr, (120, 110, 90), r, 2, border_radius=6)
+        tw = (r.w - 60) // len(BUILD_GROUPS)
+        for i, (name, ks) in enumerate(BUILD_GROUPS):
+            ready = sum(1 for k in ks if S.BUILDINGS[k]["tier"] <= w.tier)
+            self.button((r.x + 10 + i * tw, r.y + 8, tw - 6, 26), f"{name} ({ready})", lambda i=i: setattr(self, "build_tab", i),
+                        True, f"{ready} of {len(ks)} open at your tier", selected=(tab == i), font=self.fs)
+        self.button((r.right - 42, r.y + 8, 30, 26), "x", lambda: setattr(self, "build_open", False), True, "Close (Esc)")
+        for i, k in enumerate(BUILD_GROUPS[tab][1]):
+            spec = S.BUILDINGS[k]
+            locked = spec["tier"] > w.tier
+            cost = w.build_cost(k)
+            rect = pygame.Rect(r.x + 10 + (i % BMENU_COLS) * (BMENU_BW + 6), r.y + 44 + (i // BMENU_COLS) * (BMENU_BH + 6),
+                               BMENU_BW, BMENU_BH)
+            def pick(k=k):
+                self.sel = None if self.sel == k else k
+                self.build_open = False
+            self.button(rect, "", pick, not locked, f"{spec['name']}: {spec['desc']}. Costs {self.cost_str(cost)}",
+                        selected=(self.sel == k))
+            pygame.draw.rect(scr, spec["color"], (rect.x + 8, rect.y + 8, 12, 12))
+            n = w.count(k, sites=True)
+            self.text(spec["name"] + (f"  ({n})" if n else ""), (rect.x + 26, rect.y + 5), self.fs,
+                      COL["dim"] if locked else COL["text"])
+            if spec["key"]:
+                pygame.draw.rect(scr, (42, 38, 48), (rect.right - 26, rect.y + 5, 20, 18), border_radius=3)
+                self.text(spec["key"], (rect.right - 16, rect.y + 14), self.fs, COL["gold"], center=True)
+            if locked:
+                self.text(f"needs {S.TIERS[spec['tier']]['name']}", (rect.x + 8, rect.y + 26), self.fs, COL["bad"])
+            else:
+                cs = self.cost_str(cost)
+                while self.fs.size(cs)[0] > rect.w - 14 and len(cs) > 4:
+                    cs = cs[:-2].rstrip() + "…" if not cs.endswith("…") else cs[:-2] + "…"
+                self.text(cs, (rect.x + 8, rect.y + 26), self.fs, COL["good"] if w.can_afford(cost) else COL["bad"])
+        self.text("Hover a building to see what it does. Esc or a click outside closes this.", (r.x + 12, r.bottom - 22),
+                  self.fs, COL["dim"])
 
     def draw_econ(self):
         """The economy: every good with stock, made and used yesterday and its price; then each workshop."""

@@ -5,7 +5,7 @@ WORLD_W, WORLD_H = 6000, 4500
 FPS = 60
 
 TOP_BAR = 34
-BOTTOM_BAR = 92
+BOTTOM_BAR = 30
 SIDE_PANEL = 230
 
 DAY_LEN = 110.0      # seconds of daylight

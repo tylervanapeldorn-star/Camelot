@@ -139,7 +139,8 @@ class Steward:
         if w.pop >= 7 and n("scoutcamp") < 1:
             out.append(("scoutcamp", "explore the wilds"))
         if w.tier >= 1:
-            if n("tower") < 2 + 2 * w.tier:
+            home_towers = sum(1 for b in w.buildings if b.kind == "tower" and math.hypot(b.x - w.hall.x, b.y - w.hall.y) <= w.radius)
+            if home_towers < 2 + 2 * w.tier:
                 out.append(("tower", "defence"))
             if n("storehouse") < 1:
                 out.append(("storehouse", "shorter trips for gatherers"))
@@ -160,8 +161,9 @@ class Steward:
                 out.append(("forge", "better weapons"))
             if n("market") < 1:
                 out.append(("market", "gold"))
-        if w.tier >= 2 and w.pop >= 15 and n("outpost") < (1 if w.tier < 4 else 2) and self.outpost_target():
+        if w.tier >= 1 and w.pop >= 10 and n("outpost") < min(S.OUTPOST_MAX, 1 + w.tier // 2) and self.outpost_target():
             out.append(("outpost", "reach far-off riches"))
+        out += self.outpost_wants()
         if w.tier >= 3 and n("chapel") < 1:
             out.append(("chapel", "healers"))
         if n("farm") * 2 < w.pop // 3:
@@ -177,11 +179,12 @@ class Steward:
         w = self.w
         if len(w.sites()) >= S.STEWARD_MAX_SITES:
             return
-        for kind, why in self.wants():
+        for want in self.wants():
+            kind, why = want[0], want[1]
             spec = S.BUILDINGS[kind]
             if spec["tier"] > w.tier or not w.can_afford(w.build_cost(kind)):
                 continue
-            spot = self.find_spot(kind)
+            spot = self.find_spot(kind, want[2] if len(want) > 2 else None)
             if spot and w.build(kind, *spot) is None:
                 self.reason = f"{spec['name']}: {why}"
                 w.say(f"Your steward orders {'an' if spec['name'][0] in 'AEIOU' else 'a'} {spec['name'].lower()} ({why}).", "info")
@@ -264,6 +267,56 @@ class Steward:
             out.append((x, y))
         return out
 
+    def in_ring(self, op):
+        """Buildings and sites inside an outpost's ring (not the outpost itself)."""
+        r = self.w.outpost_radius(op)
+        return [b for b in self.w.buildings if b is not op and math.hypot(b.x - op.x, b.y - op.y) <= r]
+
+    def ring_nodes(self, op, res):
+        r = self.w.outpost_radius(op)
+        return [n for n in self.w.nodes if n.alive and n.resource in res and self.w.node_open(n)
+                and math.hypot(n.x - op.x, n.y - op.y) <= r]
+
+    def outpost_wants(self):
+        """What each finished outpost's ring needs: towers to hold it, a mine by its iron, a hut or two, a farm, a well."""
+        w = self.w
+        out = []
+        for op in w.outposts():
+            here = self.in_ring(op)
+            kinds = [b.kind for b in here]
+            if w.tier >= 1 and kinds.count("tower") < S.OUTPOST_TOWERS[1 if w.tier >= 3 else 0]:
+                out.append(("tower", "guard the outpost", op))
+            if w.tier >= 2 and "mine" not in kinds and self.ring_nodes(op, ("iron", "gold")):
+                out.append(("mine", "dig at the outpost", op))
+            if w.tier >= 2 and kinds.count("hut") < (1 if w.tier < 3 else 2):
+                out.append(("hut", "homes at the outpost", op))
+            if "farm" not in kinds and (self.food_days() < 4 or w.pop >= 25) and w.pop >= 20:
+                out.append(("farm", "fields at the outpost", op))
+            if w.tier >= 2 and "well" not in kinds and len(here) >= 3:
+                out.append(("well", "water for the outpost", op))
+        return out
+
+    def ring_spot(self, kind, op, focus=None):
+        """A free spot in an outpost's ring, as close to focus (or the outpost) as it gets."""
+        w = self.w
+        fx, fy = focus if focus else (op.x, op.y)
+        R = w.outpost_radius(op)
+        r0 = 30 if focus else 55
+        for r in range(r0, int(R), 24):
+            steps = max(8, int(2 * math.pi * r / 36))
+            for i in range(steps):
+                a = i * math.tau / steps
+                x, y = fx + math.cos(a) * r, fy + math.sin(a) * r
+                if kind == "tower" and not focus:
+                    x, y = op.x + math.cos(a) * R * 0.7, op.y + math.sin(a) * R * 0.7
+                if math.hypot(x - op.x, y - op.y) > R - 12:
+                    continue
+                if w.placement_error(kind, x, y) is None:
+                    return x, y
+            if kind == "tower" and not focus:
+                break
+        return None
+
     def outpost_target(self):
         """The richest patch of open iron, gold, clay or stone outside your land that an outpost could claim."""
         w = self.w
@@ -275,10 +328,29 @@ class Steward:
             sc -= math.hypot(n.x - w.hall.x, n.y - w.hall.y) / 400
             if sc > score:
                 best, score = n, sc
-        return best if score >= 3 else None
+        return best if score >= 2 else None
 
-    def find_spot(self, kind):
-        """The first free planned lot; failing that, any free spot inside the border."""
+    def find_spot(self, kind, op=None):
+        """The first free planned lot; failing that, any free spot inside the border, then inside an outpost's ring.
+        With op, a spot in that outpost's ring (a mine goes by its iron)."""
+        w = self.w
+        if op is not None:
+            focus = None
+            if kind == "mine":
+                ores = self.ring_nodes(op, ("iron", "gold"))
+                if ores:
+                    n = min(ores, key=lambda o: math.hypot(o.x - op.x, o.y - op.y))
+                    focus = (n.x, n.y)
+            return self.ring_spot(kind, op, focus)
+        spot = self.home_spot(kind)
+        if spot is None and kind not in ("outpost", "tower"):
+            for o in w.outposts():                  # the home land is full: use the outposts
+                spot = self.ring_spot(kind, o)
+                if spot:
+                    break
+        return spot
+
+    def home_spot(self, kind):
         w = self.w
         if kind == "outpost":
             n = self.outpost_target()

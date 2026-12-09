@@ -91,6 +91,8 @@ UPGRADE_DESC = dict(
 # outposts: build away from the hall
 OUTPOST_RADIUS = 210       # the ring around a finished outpost where you can build
 OUTPOST_RADIUS_LEVEL = 60  # more ring per upgrade level
+OUTPOST_MAX = 3            # most outposts the steward builds (1, +1 per two tiers)
+OUTPOST_TOWERS = (1, 2)    # towers the steward puts in each outpost ring: before / from Town
 OUTPOST_REACH = 500        # an outpost can go this far past your border or another outpost's ring
 JOB_EXTRA = dict(lodge=1, forge=1, range=2, chapel=1, scoutcamp=1, bakery=1, school=1, tavern=1, market=1, mine=1)   # extra job slots per level above 1
 

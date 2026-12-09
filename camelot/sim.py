@@ -3,6 +3,7 @@ import math
 import random
 
 from . import settings as S
+from .camps import Rivals
 from .social import Society
 from .steward import Steward
 from .tech import Tech
@@ -214,6 +215,9 @@ class Enemy:
         self.target = None
         self.retarget = 0.0
         self.walked = 0.0       # distance moved since the last stuck check
+        self.camp = None        # the rival camp it came from
+        self.role = "raid"      # raid: attacks the town | guard: defends its camp
+        self.post = 0.0
 
     @property
     def alive(self):
@@ -255,11 +259,13 @@ class World:
         self.made_last, self.used_last = {}, {}
         self.effects = []          # dict(kind, ...) short-lived visuals
         self.state = "playing"     # playing | won | lost
-        self.stats = dict(kills=0, raids=0, settlers=0, lost=0, finds=0)
+        self.stats = dict(kills=0, raids=0, settlers=0, lost=0, finds=0, camps=0)
         self.finds = []
         self.name_pool = list(S.SETTLER_NAMES)
         self.rng.shuffle(self.name_pool)
         self._gen_nodes()
+        self.war, self.war_by = None, None     # rival camp your fighters are sent against, and who sent them
+        self.rivals = Rivals(self)
         for _ in range(S.FINDS_START):
             self.add_find()
         self.cozy = None
@@ -682,7 +688,7 @@ class World:
     def nearest_node(self, x, y, resource, maxd=1e9):
         best, bd = None, maxd
         for n in self.nodes:
-            if n.resource == resource and n.alive and self.node_open(n):
+            if n.resource == resource and n.alive and self.node_open(n) and not getattr(n, "held", False):
                 d = dist(x, y, n.x, n.y)
                 if d < bd:
                     best, bd = n, d
@@ -708,6 +714,9 @@ class World:
                 return f"Too far: outposts go up to {S.OUTPOST_REACH} past your border or another outpost"
         elif not self.in_zone(x, y):
             return "Outside your land (an outpost lets you build further out)"
+        held = self.rivals.held_by(x, y, 30)
+        if held:
+            return f"That land is held by {held.name}"
         w, h = spec["size"]
         rect = (x - w / 2, y - h / 2, w, h)
         for b in self.buildings:
@@ -1368,6 +1377,16 @@ class World:
             else:
                 self.move(s, foe.x, foe.y, S.SETTLER_SPEED, dt)
             return
+        war = self.war
+        if war is not None:
+            if dist(s.x, s.y, war.x, war.y) <= S.CAMP_CORE + S.ARCHER_RANGE * 0.7:
+                if s.cooldown <= 0:
+                    s.cooldown = S.ARCHER_COOLDOWN
+                    self.fx("shot", x=s.x, y=s.y - 8, x2=war.x, y2=war.y, ttl=0.12)
+                    self.rivals.hit(war, S.ARCHER_DAMAGE * self.arms_bonus * self.shot_mult * self.skill(s), s.x, s.y)
+            else:
+                self.move(s, war.x, war.y, S.SETTLER_SPEED, dt)
+            return
         r = 70 + 30 * self.tier
         self.move(s, self.hall.x + math.cos(s.post_angle) * r, self.hall.y + math.sin(s.post_angle) * r,
                   S.SETTLER_SPEED * 0.8, dt)
@@ -1426,6 +1445,15 @@ class World:
             else:
                 self.move(s, foe.x, foe.y, S.SETTLER_SPEED * 1.1, dt)
             return
+        war = self.war
+        if war is not None:
+            if dist(s.x, s.y, war.x, war.y) <= S.CAMP_CORE + 16:
+                if s.cooldown <= 0:
+                    s.cooldown = S.GUARD_COOLDOWN
+                    self.rivals.hit(war, S.GUARD_DAMAGE * bonus * self.arms_bonus * self.guard_mult * self.skill(s), s.x, s.y)
+            else:
+                self.move(s, war.x, war.y, S.SETTLER_SPEED * 1.1, dt)
+            return
         r = 100 + 30 * self.tier
         px = self.hall.x + math.cos(s.post_angle) * r
         py = self.hall.y + math.sin(s.post_angle) * r
@@ -1437,6 +1465,7 @@ class World:
         self.fx("slash", x=e.x, y=e.y, ttl=0.15)
         if e.hp <= 0:
             self.stats["kills"] += 1
+            self.rivals.on_kill(e)
             loot = {"looter": 1, "rebel": 1, "raider": 2, "soldier": 3, "knight": 5}.get(e.kind, 1)
             if self.rng.random() < 0.5:
                 self.res["gold"] += loot
@@ -1450,7 +1479,16 @@ class World:
         e.cooldown = max(0, e.cooldown - dt)
         e.retarget -= dt
         spec = S.ENEMIES[e.kind]
-        if e.retarget <= 0 or not self.target_ok(e.target):
+        if e.role == "guard":
+            if not e.camp.alive:
+                e.role = "raid"                  # its camp burned: fight on
+            elif e.retarget <= 0 or not self.target_ok(e.target):
+                e.retarget = 0.5
+                e.target = self.rivals.guard_target(e)
+            if e.role == "guard" and e.target is None:
+                self.rivals.guard_home(e, dt)
+                return
+        if e.role != "guard" and (e.retarget <= 0 or not self.target_ok(e.target)):
             e.retarget = 0.5
             e.target = self.pick_target(e)
         t = e.target
@@ -1618,10 +1656,14 @@ class World:
                     f.claimed.goal, f.claimed.phase = None, None
                 self.bring_home(self.roll_loot(f), L.x, L.y, "You")
         foe = self.nearest_enemy(L.x, L.y, 52)
+        tent = None if foe else self.rivals.at(L.x, L.y, 20)
         if foe and L.cooldown <= 0:
             L.cooldown = S.LEADER_COOLDOWN
             self.hit_enemy(foe, S.LEADER_DAMAGE * (1.5 if self.has("chivalry") else 1.0), L.x, L.y)
-        elif act and not foe:
+        elif tent and L.cooldown <= 0:
+            L.cooldown = S.LEADER_COOLDOWN
+            self.rivals.hit(tent, S.LEADER_DAMAGE * (1.5 if self.has("chivalry") else 1.0), L.x, L.y)
+        elif act and not foe and not tent:
             site = None
             for b in self.sites():
                 if rect_circle_dist(b.rect, L.x, L.y) < 30:
@@ -1658,37 +1700,13 @@ class World:
                     if node.amount <= 0:
                         self.deplete(node)
 
-    # ------------------------------------------------------------ raids
+    # ------------------------------------------------------------ raids (from rival camps)
     def raid_stage(self):
-        return min(len(S.RAID_STAGES) - 1, max(0, (self.night - S.FIRST_RAID_NIGHT) // 3))
+        """Strength of the strongest rival band (0-4), -1 when there is none."""
+        return self.rivals.stage()
 
-    def start_raid(self):
-        stage = S.RAID_STAGES[self.raid_stage()]
-        n = self.night - S.FIRST_RAID_NIGHT
-        budget = 5 + n * 3.8 + self.pop * 0.7
-        scale = 1.0 + 0.04 * n
-        pool = stage["pool"]
-        queue = []
-        while budget > 0:
-            kind = self.rng.choice(pool)
-            c = S.ENEMIES[kind]["cost"]
-            if c > budget and queue:
-                break
-            queue.append(kind)
-            budget -= c
-        groups = 1 if len(queue) < 8 else (2 if len(queue) < 20 else 3)
-        base_angle = self.rng.random() * math.tau
-        spawn_points = []
-        for i in range(groups):
-            a = base_angle + i * (math.tau / groups) * self.rng.uniform(0.6, 1.0)
-            spawn_points.append(a)
-        self.spawn_queue = []
-        for i, kind in enumerate(queue):
-            a = spawn_points[i % groups]
-            self.spawn_queue.append((kind, a, scale))
-        self.raid_info = dict(title=stage["title"], count=len(queue), angle=base_angle)
-        self.stats["raids"] += 1
-        self.say(f"{stage['title']} approach from the {self.compass(base_angle)}! ({len(queue)} foes)", "bad")
+    def raiders(self):
+        return [e for e in self.enemies if e.role == "raid"]
 
     @staticmethod
     def compass(a):
@@ -1696,18 +1714,25 @@ class World:
         return names[int(((a + math.pi / 8) % math.tau) // (math.pi / 4))]
 
     def spawn_one(self):
-        kind, a, scale = self.spawn_queue.pop()
-        # edge of the map along the angle from the hall
-        cx, cy = self.hall.x, self.hall.y
-        r = 0
-        while r < S.RAID_SPAWN_DIST:
-            x, y = cx + math.cos(a) * r, cy + math.sin(a) * r
-            if not (30 < x < S.WORLD_W - 30 and 30 < y < S.WORLD_H - 30):
-                break
-            r += 20
-        x = max(30, min(S.WORLD_W - 30, cx + math.cos(a) * (r - 20) + self.rng.uniform(-40, 40)))
-        y = max(30, min(S.WORLD_H - 30, cy + math.sin(a) * (r - 20) + self.rng.uniform(-40, 40)))
-        self.enemies.append(Enemy(kind, x, y, scale))
+        kind, x, y, scale, camp = self.spawn_queue.pop()
+        e = Enemy(kind, x + self.rng.uniform(-30, 30), y + self.rng.uniform(-30, 30), scale)
+        e.camp = camp
+        self.enemies.append(e)
+
+    def declare_war(self, camp, by="you"):
+        """Send every guard and archer against a rival camp (or war post)."""
+        if camp is None or not camp.alive:
+            return "That camp is gone"
+        if not any(s.job in ("guard", "archer") for s in self.settlers):
+            return "You have no guards or archers to send"
+        self.war, self.war_by = camp, by
+        self.say(f"Your fighters march on the {camp.title.lower()} of {camp.name}!", "info")
+        return None
+
+    def call_off(self, why=None):
+        if self.war is not None:
+            self.war, self.war_by = None, None
+            self.say(why or "Your fighters come home.", "info")
 
     # ------------------------------------------------------------ towers
     def update_towers(self, dt):
@@ -1729,6 +1754,7 @@ class World:
         self.day += 1
         self.phase, self.phase_t = "day", 0.0
         self.trade.dawn()
+        self.rivals.dawn()
         self.finds = [f for f in self.finds if not f.taken]
         for _ in range(S.FINDS_PER_DAWN):
             self.add_find()
@@ -1771,9 +1797,7 @@ class World:
         if self.phase == "day" and self.phase_t >= S.DAY_LEN:
             self.phase, self.phase_t = "night", 0.0
             self.night += 1
-            if self.night >= S.FIRST_RAID_NIGHT:
-                self.start_raid()
-            else:
+            if not self.rivals.nightfall():
                 self.say("Night falls. All is quiet.", "info")
         elif self.phase == "night":
             if self.spawn_queue:
@@ -1781,7 +1805,7 @@ class World:
                 if self.spawn_t <= 0:
                     self.spawn_t = 0.45
                     self.spawn_one()
-            elif not self.enemies and self.phase_t >= S.NIGHT_LEN:
+            elif not self.raiders() and self.phase_t >= S.NIGHT_LEN:
                 if self.raid_info:
                     self.say("The raid is beaten back.", "good")
                 self.raid_info = None
@@ -1809,6 +1833,9 @@ class World:
         for e in list(self.enemies):
             self.update_enemy(e, dt)
         self.update_towers(dt)
+        self.rivals.update(dt)
+        if self.war is not None and (self.spawn_queue or self.raiders()):
+            self.call_off("A warband is coming! Your fighters hurry home.")
         self.society.update(dt)
         self.watchdog(dt)
         self.cozy_t -= dt

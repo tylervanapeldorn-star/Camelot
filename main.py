@@ -41,6 +41,8 @@ def person_doing(w, s):
         return "Bringing a find home"
     if s.carry:
         return f"Carrying {s.carry} {s.carry_res} home"
+    if s.job in ("guard", "archer") and w.war is not None:
+        return f"Marching on {w.war.name}"
     if s.job == "builder" and s.target is not None and hasattr(s.target, "built"):
         return f"Building the {S.BUILDINGS[s.target.kind]['name'].lower()}"
     return DOING.get(s.job, "Busy")
@@ -102,6 +104,8 @@ class Game:
         self.sel = None          # selected building kind
         self.pick = None         # placed building clicked on (upgrade card)
         self.person = None       # settler clicked on (person card)
+        self.camp = None         # rival camp clicked on (camp card)
+        self.camp_rect = None
         self.follow = False      # camera follows that person
         self.person_rect = None
         self.speed_i = 0
@@ -183,6 +187,7 @@ class Game:
                 self.sel = None
                 self.pick = None
                 self.person = None
+                self.camp = None
                 self.follow = False
                 self.trading = False
                 self.teching = False
@@ -252,7 +257,13 @@ class Game:
                     return
                 elif self.person and self.person_rect and self.person_rect.collidepoint(mx, my):
                     return
+                elif self.camp and self.camp_rect and self.camp_rect.collidepoint(mx, my):
+                    return
                 elif self.in_view(mx, my):
+                    self.camp = w.rivals.at(*self.to_world(mx, my), 14)
+                    if self.camp:
+                        self.person, self.pick, self.follow = None, None, False
+                        return
                     s = self.settler_at(*self.to_world(mx, my))
                     if s:
                         self.follow = self.follow and self.person is s
@@ -371,6 +382,8 @@ class Game:
             pygame.draw.polygon(scr, (230, 80, 70), [(px + math.cos(a) * 24, py + math.sin(a) * 24),
                                 (px + math.cos(a + 2.4) * 16, py + math.sin(a + 2.4) * 16),
                                 (px + math.cos(a - 2.4) * 16, py + math.sin(a - 2.4) * 16)])
+        for c in w.rivals.camps:
+            self.draw_camp(c)
         for f in w.finds:
             if not f.found or f.taken:
                 continue
@@ -553,6 +566,8 @@ class Game:
                     pygame.draw.polygon(scr, (250, 210, 70) if k[1] else (200, 190, 150), pts)
         for e in w.enemies:
             sx, sy = self.to_screen(e.x, e.y)
+            if e.camp is not None:     # band colours
+                pygame.draw.circle(scr, e.camp.color, (sx, sy), e.radius + 3)
             pygame.draw.circle(scr, (20, 10, 10), (sx, sy), e.radius + 1)
             pygame.draw.circle(scr, S.ENEMIES[e.kind]["color"], (sx, sy), e.radius)
             if e.hp < e.max_hp:
@@ -813,20 +828,26 @@ class Game:
                       (PANEL_X + 12, y + 2), self.fs, COL["bad"] if not counts["builder"] else COL["dim"])
         y += 20
         # raid info
-        if w.raid_info and (w.phase == "night"):
-            self.text(f"RAID: {w.raid_info['title']}", (PANEL_X + 12, y), self.f, COL["bad"])
-            left = len(w.enemies) + len(w.spawn_queue)
-            self.text(f"{left} foes remain", (PANEL_X + 12, y + 18), self.fs, COL["bad"])
-            y += 40
+        raiders = w.raiders()
+        if w.raid_info and (w.phase == "night") and (raiders or w.spawn_queue):
+            self.text(f"RAID: {w.raid_info['title']} of {w.raid_info['camp']}", (PANEL_X + 12, y), self.fs, COL["bad"])
+            left = len(raiders) + len(w.spawn_queue)
+            self.text(f"{left} foes remain", (PANEL_X + 12, y + 16), self.fs, COL["bad"])
+            y += 34
         else:
-            if w.phase == "day":
-                nxt_night = w.night + 1
-                if nxt_night >= S.FIRST_RAID_NIGHT:
-                    stage = S.RAID_STAGES[min(len(S.RAID_STAGES) - 1, max(0, (nxt_night - S.FIRST_RAID_NIGHT) // 3))]
-                    self.text(f"Tonight: {stage['title']} expected", (PANEL_X + 12, y), self.fs, COL["bad"])
-                else:
-                    self.text("Tonight: quiet", (PANEL_X + 12, y), self.fs, COL["dim"])
-            y += 22
+            nxt = w.rivals.next_attack()
+            if nxt:
+                n, c = nxt
+                stage = S.RAID_STAGES[min(len(S.RAID_STAGES) - 1, c.level)]["title"]
+                when = "tonight" if n <= 1 and w.phase == "day" else ("tomorrow night" if n <= 1 else f"in {n} nights")
+                self.text(f"{stage} of {c.name}: {when}", (PANEL_X + 12, y), self.fs, COL["bad"] if n <= 1 else COL["dim"])
+            else:
+                self.text("No rival camps (for now)", (PANEL_X + 12, y), self.fs, COL["good"])
+            y += 18
+            if w.war is not None:
+                self.text(f"At war: {w.war.title.lower()} of {w.war.name}", (PANEL_X + 12, y), self.fs, COL["gold"])
+                self.button((PANEL_X + 160, y - 2, 62, 18), "Call off", lambda: w.call_off(), True, "Bring your fighters home", font=self.fs)
+            y += 20
         # tech tree button with research progress
         cur = w.tech.current
         rr = pygame.Rect(PANEL_X + 10, y, 212, 22)
@@ -881,6 +902,11 @@ class Game:
         self.person_rect = None
         if self.person and not self.pick and not self.teching:
             self.draw_person()
+        if self.camp and not self.camp.alive:
+            self.camp = None
+        self.camp_rect = None
+        if self.camp and not self.pick and not self.person and not self.teching:
+            self.draw_camp_card()
         if self.msg[1] > 0:
             self.text(self.msg[0], (PANEL_X // 2, S.TOP_BAR + 40), self.fb, COL["gold"], center=True)
         if self.trading:
@@ -900,7 +926,7 @@ class Game:
             self.draw_overlay([
                 "CAMELOT", "",
                 "You begin with nothing. Gather, attract settlers, grow from camp to castle.",
-                "Survive nightly raids: looters, rebels, warbands and finally armies.", "",
+                "Rival camps grow out in the wilds and send warbands every few nights. Click one to send your fighters to burn it.", "",
                 "WASD / arrows  move your leader (auto-attacks nearby foes)",
                 "SPACE (hold)   gather from nearby trees, rocks, berries",
                 "1-9, 0, L, B, F, O, I, Q, Z, V, N, M, C  pick a building, click the map to place it, right-click to remove",
@@ -927,9 +953,68 @@ class Game:
             won = w.state == "won"
             self.draw_overlay([
                 "VICTORY" if won else "CAMELOT HAS FALLEN", "",
-                f"Days survived: {w.day}   Raids: {w.stats['raids']}",
+                f"Days survived: {w.day}   Raids: {w.stats['raids']}   Camps burned: {w.stats['camps']}",
                 f"Foes defeated: {w.stats['kills']}   Settlers joined: {w.stats['settlers']}",
                 "", "Press R to start again"])
+
+    def draw_camp(self, c):
+        scr = self.screen
+        sx, sy = self.to_screen(c.x, c.y)
+        R = int(c.radius * self.zoom)
+        if not (-R - 40 < sx < VIEW_W + R + 40 and -R - 40 < sy < VIEW_H + R + 40):
+            return
+        z = self.zoom
+        pygame.draw.circle(scr, tuple(int(v * 0.5 + 60) for v in c.color), (sx, sy), R, 1)
+        if c.stockade:
+            pygame.draw.circle(scr, (110, 80, 50), (sx, sy), int(c.radius * 0.88 * z), max(2, int(4 * z)))
+        for hx, hy in c.huts:
+            px, py = self.to_screen(hx, hy)
+            pygame.draw.polygon(scr, (120, 90, 60), [(px - 11 * z, py + 8 * z), (px + 11 * z, py + 8 * z), (px, py - 10 * z)])
+            pygame.draw.polygon(scr, (40, 30, 20), [(px - 11 * z, py + 8 * z), (px + 11 * z, py + 8 * z), (px, py - 10 * z)], 1)
+        for tx, ty in c.towers:
+            px, py = self.to_screen(tx, ty)
+            pygame.draw.rect(scr, (90, 70, 50), (px - 7 * z, py - 16 * z, 14 * z, 24 * z))
+            pygame.draw.rect(scr, c.color, (px - 9 * z, py - 20 * z, 18 * z, 6 * z))
+        k = S.CAMP_CORE * z
+        pygame.draw.polygon(scr, c.color, [(sx - k, sy + k * 0.6), (sx + k, sy + k * 0.6), (sx, sy - k * 0.9)])
+        pygame.draw.polygon(scr, (20, 15, 15), [(sx - k, sy + k * 0.6), (sx + k, sy + k * 0.6), (sx, sy - k * 0.9)], 2)
+        pygame.draw.line(scr, (40, 30, 20), (sx, sy - k * 0.9), (sx, sy - k * 1.5), 2)
+        pygame.draw.polygon(scr, c.color, [(sx, sy - k * 1.5), (sx + 14, sy - k * 1.35), (sx, sy - k * 1.2)])
+        if c.hp < c.max_hp:
+            self.bar(sx - 30, sy + k * 0.6 + 6, 60, c.hp / c.max_hp, (210, 70, 60))
+        self.text(f"{c.name} ({c.title.lower()})", (sx, sy - k * 1.5 - 16), self.fs, (240, 170, 150), center=True)
+
+    def draw_camp_card(self):
+        w, scr, c = self.w, self.screen, self.camp
+        rv = w.rivals
+        lines = [(f"{c.title}" + (f" of {c.name}" if not c.is_post else f", an outpost of {c.name}"), COL["text"]),
+                 (f"Great tent {int(c.hp)}/{int(c.max_hp)}", COL["text"]),
+                 (f"Defenders {len(rv.guards_of(c))}/{c.garrison_cap}   Towers {len(c.towers)}", COL["text"])]
+        if not c.is_post:
+            nxt = S.CAMP_LEVELS[c.level + 1]["need"] if c.level < len(S.CAMP_LEVELS) - 1 else None
+            lines.append((f"Strength {int(c.strength)}" + (f" (grows at {nxt})" if nxt else " (at its peak)"), COL["dim"]))
+            lines.append((f"Next attack: " + ("tonight" if c.nights <= 1 else f"in {c.nights} nights"), COL["bad"]))
+        fighters = sum(1 for s in w.settlers if s.job in ("guard", "archer"))
+        lines.append((f"You have {fighters} fighters. It would take about {math.ceil(rv.threat(c))}.", COL["gold"]))
+        lines.append(("Kill their warriors to set them back; burn the tent to break them.", COL["dim"]))
+        r = pygame.Rect(8, S.TOP_BAR + 22, 340, 62 + 17 * len(lines))
+        self.camp_rect = r
+        pygame.draw.rect(scr, (24, 22, 28), r)
+        pygame.draw.rect(scr, c.color, r, 2)
+        self.text(c.name[:1].upper() + c.name[1:], (r.x + 10, r.y + 6), self.f, COL["gold"])
+        self.button((r.right - 24, r.y + 4, 20, 20), "x", lambda: setattr(self, "camp", None), True, "Close (Esc)", font=self.fs)
+        y = r.y + 30
+        for txt, col in lines:
+            self.text(txt, (r.x + 10, y), self.fs, col)
+            y += 17
+        if w.war is c:
+            self.button((r.x + 10, y + 4, 120, 22), "Call off", lambda: w.call_off(), True, "Bring your fighters home")
+        else:
+            def go():
+                err = w.declare_war(c)
+                if err:
+                    self.flash(err)
+            self.button((r.x + 10, y + 4, 120, 22), "Attack", go, True, "Send every guard and archer to burn it")
 
     def settler_at(self, x, y):
         near = [s for s in self.w.settlers if not s.indoors and dist2(s.x, s.y, x, y) < 144 / self.zoom]

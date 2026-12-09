@@ -24,6 +24,7 @@ class Steward:
         self.auto_build = True
         self.jobs_t = 0.0
         self.build_t = 2.0
+        self.war_t = 5.0
         self.reason = ""           # why the last building was ordered (for UI/debug)
 
     def update(self, dt):
@@ -36,13 +37,42 @@ class Steward:
             self.build_t = S.STEWARD_BUILD_EVERY
             self.plan_build()
             self.plan_trade()
+        self.war_t -= dt
+        if self.auto_jobs and self.war_t <= 0:
+            self.war_t = 2.0
+            self.plan_war()
+
+    # ------------------------------------------------------------ war
+    def plan_war(self):
+        """Burn a rival camp when there are fighters enough; bring them home before dark."""
+        w = self.w
+        if w.war is not None:
+            if w.war_by == "steward":
+                fighters = sum(1 for s in w.settlers if s.job in ("guard", "archer"))
+                if w.phase == "night" or w.phase_t > S.DAY_LEN * 0.8:
+                    w.call_off("Your fighters come home before dark.")
+                elif fighters < w.rivals.threat(w.war) * 0.8:
+                    w.call_off(f"Your fighters fall back from {w.war.name}.")
+            return
+        if w.phase != "day" or w.phase_t > S.DAY_LEN * 0.4 or w.tier < 2 or self.raid_soon():
+            return
+        could = min(math.ceil(w.pop * (S.DEFENSE_SHARE_WAR + 0.03 * max(0, w.raid_stage()))),
+                    w.job_cap("guard") + w.job_cap("archer"))
+        targets = [c for c in w.rivals.camps if c.alive]
+        if not targets:
+            return
+        hx, hy = w.hall.x, w.hall.y
+        c = min(targets, key=lambda o: w.rivals.threat(o) + math.hypot(o.x - hx, o.y - hy) / 400)
+        if could >= w.rivals.threat(c) * S.WAR_MARGIN:
+            w.declare_war(c, by="steward")
 
     # ------------------------------------------------------------ needs
     def raid_soon(self):
         w = self.w
         if w.phase == "night":
-            return bool(w.raid_info or w.enemies or w.spawn_queue)
-        return w.night + 1 >= S.FIRST_RAID_NIGHT and w.phase_t > S.DAY_LEN * 0.7
+            return bool(w.raid_info or w.raiders() or w.spawn_queue)
+        nxt = w.rivals.next_attack()
+        return bool(nxt) and nxt[0] <= 1 and w.night + 1 >= S.FIRST_RAID_NIGHT and w.phase_t > S.DAY_LEN * 0.7
 
     def food_days(self):
         """Dawns the current food would last."""
@@ -84,7 +114,9 @@ class Steward:
 
         stage = w.raid_stage() if w.night + 1 >= S.FIRST_RAID_NIGHT else -1
         share = S.DEFENSE_SHARE_RAID if self.raid_soon() else S.DEFENSE_SHARE
-        fighters = 0 if stage < 0 and not w.enemies else math.ceil(pop * (share + 0.03 * max(0, stage)))
+        if w.war is not None:
+            share = max(share, S.DEFENSE_SHARE_WAR)
+        fighters = 0 if stage < 0 and not w.raiders() else math.ceil(pop * (share + 0.03 * max(0, stage)))
         archers = min(w.job_cap("archer"), fighters // 2)
         give("archer", archers)
         give("guard", fighters - q["archer"])
@@ -356,8 +388,8 @@ class Steward:
     def outpost_target(self):
         """The richest patch of open iron, gold, clay or stone outside your land that an outpost could claim."""
         w = self.w
-        far = [n for n in w.nodes if n.alive and w.node_open(n) and n.resource in ("iron", "gold", "clay", "stone")
-               and not w.in_zone(n.x, n.y) and w.outpost_reach(n.x, n.y)]
+        far = [n for n in w.nodes if n.alive and w.node_open(n) and not getattr(n, "held", False) and n.resource in ("iron", "gold", "clay", "stone")
+               and not w.in_zone(n.x, n.y) and w.outpost_reach(n.x, n.y) and not w.rivals.held_by(n.x, n.y, 320)]
         best, score = None, 0
         for n in far:
             sc = sum((3 if o.resource in ("iron", "gold") else 1) for o in far if math.hypot(n.x - o.x, n.y - o.y) < S.OUTPOST_RADIUS * 0.8)

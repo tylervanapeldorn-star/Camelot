@@ -290,8 +290,47 @@ RAID_STAGES = [
     dict(title="An army",       pool=["raider", "soldier"]),
     dict(title="The royal army", pool=["soldier", "knight"]),
 ]
-FIRST_RAID_NIGHT = 2
-RAID_SPAWN_DIST = 1300     # raiders appear this far out (or at the map edge if nearer)
+FIRST_RAID_NIGHT = 2       # the first night a rival camp may attack
+RAID_SPAWN_DIST = 1300     # (old nightly waves; raids now come from rival camps)
+
+# ---- Rival camps (camelot/camps.py) ----
+# One or two rival bands settle far out. They grow and expand like you: more huts, towers, a stockade,
+# forward war posts, and a bigger garrison. Every few nights a camp sends a warband at you.
+# Burn a camp's great tent (send guards and archers: click the camp, Attack) to break the band.
+CAMP_COUNT = 2
+CAMP_SECOND_DAY = 4        # the second band settles on this day
+CAMP_DIST = (1250, 1600)   # how far from the hall they settle
+CAMP_CORE = 40             # radius of the great tent you have to burn
+CAMP_LEVELS = [            # strength needed, tent hp, garrison size, towers, land radius
+    dict(name="Camp",     need=0,   hp=1500, garrison=4,  towers=0, radius=150),
+    dict(name="Village",  need=30,  hp=2500, garrison=7,  towers=1, radius=200),
+    dict(name="Stockade", need=70,  hp=3600, garrison=10, towers=2, radius=245),
+    dict(name="Keep",     need=120, hp=5000, garrison=14, towers=3, radius=290),
+    dict(name="Fortress", need=185, hp=7000, garrison=18, towers=4, radius=335),
+]
+CAMP_NAMES = ("the Black Boar", "the Red Hand", "the Wolf Clan", "the Ashen Men", "the Iron Crows")
+CAMP_COLORS = ((150, 40, 40), (120, 60, 140), (60, 60, 70), (170, 110, 40), (40, 90, 110))
+CAMP_GROWTH = 0.085        # strength per second
+CAMP_LAND = 0.02           # +2% growth per resource node in the camp's land (they harvest it)
+CAMP_LAND_MAX = 0.6
+CAMP_LOSS = 0.6            # strength lost per point of enemy "cost" killed
+CAMP_ATTACK_NIGHTS = (3, 3, 2, 2, 2)   # nights between attacks, by camp level
+CAMP_BAND = 0.35           # share of strength sent at you as a warband...
+CAMP_BAND_BASE = 4         # ...plus this...
+CAMP_BAND_POP = 0.4        # ...plus this per settler of yours
+CAMP_GARRISON_T = 16       # seconds per new defender (faster while the tent burns)
+CAMP_HOME_SCALE = 1.2      # defenders are tougher than raiders
+CAMP_GUARD_REACH = 110     # defenders attack anyone this far past the camp's land
+CAMP_TOWER_RANGE = 200
+CAMP_TOWER_DAMAGE = 6
+CAMP_TOWER_RATE = 1.6      # seconds between shots (shared by all its towers)
+CAMP_POST_LEVELS = (2, 4)  # the camp builds a war post toward you on reaching these levels
+CAMP_POST = dict(hp=900, garrison=4, towers=1, radius=100)
+CAMP_POST_WAY = 0.4        # how far toward your hall the post goes
+CAMP_RESETTLE_DAYS = 5     # survivors of a burned camp settle somewhere new after this many days
+CAMP_LOOT = dict(gold=40, food=25, wood=40, iron=4)   # per camp level + 1, when you burn the tent
+DEFENSE_SHARE_WAR = 0.45   # steward's fighter share while at war with a camp
+WAR_MARGIN = 1.8           # steward attacks when its fighters reach this many times a camp's defence
 
 SETTLER_NAMES = (
     "Alda Ashby Bennet Brom Cedric Cora Dunstan Edith Elric Elsa Emma Finn Gareth Gwen Hal Hilda Ivo "

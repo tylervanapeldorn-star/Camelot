@@ -1,7 +1,7 @@
 """All tunable numbers live here so balancing never means digging through game logic."""
 
 SCREEN_W, SCREEN_H = 1280, 720
-WORLD_W, WORLD_H = 6000, 4500
+WORLD_W, WORLD_H = 9000, 6750
 FPS = 60
 
 TOP_BAR = 34
@@ -243,7 +243,7 @@ LEADER_SIGHT = 180         # the leader spots finds too, and loots them by walki
 SCOUT_SEARCH = 4.0         # seconds spent searching a find
 SCOUT_RANGE = (380, 1700)  # how far past the border scouts explore
 FINDS_START = 24           # finds scattered across the wilds at the start
-FINDS_MAX = 30
+FINDS_MAX = 40
 FINDS_PER_DAWN = 1         # new finds that turn up each dawn
 FIND_MIN_DIST = 850        # finds are at least this far from the hall
 # kind: weight, supplies (low, high) per resource, people (low, high)
@@ -360,7 +360,7 @@ RAID_STAGES = [
     dict(title="An army",       pool=["raider", "soldier"]),
     dict(title="The royal army", pool=["soldier", "knight"]),
 ]
-FIRST_RAID_NIGHT = 2       # the first night a rival camp may attack
+FIRST_RAID_NIGHT = 4       # the first night a rival camp may attack
 RAID_SPAWN_DIST = 1300     # (old nightly waves; raids now come from rival camps)
 
 # ---- Rival camps (camelot/camps.py) ----
@@ -369,7 +369,7 @@ RAID_SPAWN_DIST = 1300     # (old nightly waves; raids now come from rival camps
 # Burn a camp's great tent (send guards and archers: click the camp, Attack) to break the band.
 CAMP_COUNT = 2
 CAMP_SECOND_DAY = 4        # the second band settles on this day
-CAMP_DIST = (2000, 2500)   # how far from the hall they settle
+CAMP_DIST = (2900, 3300)   # how far from the hall they settle
 CAMP_CORE = 40             # radius of the great tent you have to burn
 CAMP_LEVELS = [            # strength needed, tent hp, garrison size, towers, land radius
     dict(name="Camp",     need=0,   hp=1500, garrison=4,  towers=0, radius=170),

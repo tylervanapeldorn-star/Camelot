@@ -334,6 +334,13 @@ class World:
         scatter("herbs", 20, 1800, 3400)
         scatter("iron", 14, 2300, 3600)
         scatter("goldvein", 8, 2400, 3700)
+        # the outer wilds, out where the rival bands settle on the larger map
+        scatter("tree", 240, 3800, 5400)
+        scatter("rock", 60, 3800, 5400)
+        scatter("berry", 30, 3800, 5400)
+        scatter("herbs", 15, 3400, 5000)
+        scatter("iron", 12, 3600, 5200)
+        scatter("goldvein", 8, 3700, 5400)
 
     def add_find(self):
         """Scatter one new find out in the wilds, away from the hall and other finds."""

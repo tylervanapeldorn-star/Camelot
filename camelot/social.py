@@ -105,8 +105,9 @@ class Society:
             self.note(f"{s.name} arrives, kin of {kin_of.name}")
         return kin_of
 
-    def on_birth(self, s, a, b):
-        """A baby of partners a and b: their family, a blend of their natures, close to its kin."""
+    def on_birth(self, s, a, b, other=None):
+        """A baby of partners a and b: their family, a blend of their natures, close to its kin.
+        A royal baby has the consort as both a and b, and other names the ruler."""
         w = self.w
         s.mind = Mind(w.rng, a.mind.family)
         for t in S.TRAITS:
@@ -118,11 +119,12 @@ class Society:
                 bd = self.bond(s, o, kin=True)
                 bd.affinity = 70.0 if o in (a, b) else 55.0
                 bd.relabel()
-        s.mind.remember(w.time, f"born to {a.name} and {b.name}")
-        for p, q in ((a, b), (b, a)):
-            p.mind.remember(w.time, f"had a baby, {s.name}, with {q.name}")
+        bname = other or b.name
+        s.mind.remember(w.time, f"born to {a.name} and {bname}")
+        for p, q in (((a, bname),) if other else ((a, b.name), (b, a.name))):
+            p.mind.remember(w.time, f"had a baby, {s.name}, with {q}")
             p.mind.grief = max(0.0, p.mind.grief - 20)
-        self.note(f"{s.name} born to {a.name} and {b.name}")
+        self.note(f"{s.name} born to {a.name} and {bname}")
 
     def bond(self, a, b, kin=False):
         """The shared Bond between two settlers, created if needed."""
@@ -179,6 +181,10 @@ class Society:
         nr = sum(1 for b in m.bonds.values() if b.affinity <= S.RIVAL_AT)
         mood += min(20, 5 * nf) - 5 * nr
         mood += 10 if any(b.partner for b in m.bonds.values()) else 0
+        if s.royal:
+            mood += S.ROYAL_MOOD
+        if w.palace is not None and w.royals():
+            mood += S.PALACE_MOOD
         mood -= m.grief * 0.5
         mood += s.cheer
         if w.has("festivals"):
@@ -227,6 +233,7 @@ class Society:
             delta -= 8.0                           # a quarrel
         bd.affinity = max(-100.0, min(100.0, bd.affinity + delta))
         if (bd.affinity >= S.PARTNER_AT and not bd.kin and not bd.partner and not a.child and not b.child
+                and a.royal not in ("consort", "dowager") and b.royal not in ("consort", "dowager")
                 and not any(x.partner for x in a.mind.bonds.values())
                 and not any(x.partner for x in b.mind.bonds.values())):
             bd.partner = True

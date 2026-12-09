@@ -87,7 +87,7 @@ JOB_TIP = dict(woodcutter="Cut trees for wood", builder="Build sites, repair dam
                armorer="Make armor for guards and archers from 2 iron and 1 cloth. Needs an Armorsmith (2 each)")
 SPEEDS = [1, 2, 4, 8]
 # the Build menu: buildings sorted into groups, opened from the Build button at the bottom
-BUILD_GROUPS = [("Homes & town", ["hut", "tavern", "market", "school", "chapel", "garden", "well", "statue"]),
+BUILD_GROUPS = [("Homes & town", ["hut", "tavern", "market", "school", "chapel", "garden", "well", "statue", "palace"]),
                 ("Food", ["farm", "lodge", "bakery", "pasture", "brewery"]),
                 ("Industry", ["storehouse", "mine", "sawmill", "brickworks", "weavery", "workshop", "scoutcamp", "outpost"]),
                 ("Military", ["palisade", "stonewall", "spikes", "tower", "belltower", "catapult", "barracks", "range", "forge", "fletchery",
@@ -571,6 +571,15 @@ class Game:
                     pygame.draw.rect(scr, (120, 120, 125), (sx - 10, r.bottom - 10, 20, 8))
                     pygame.draw.rect(scr, (200, 200, 205), (sx - 4, r.top + 8, 8, 16))
                     pygame.draw.circle(scr, (200, 200, 205), (sx, r.top + 6), 5)
+                elif b.kind == "palace":
+                    pygame.draw.rect(scr, (215, 205, 225), (r.left + 6, r.top + 18, r.w - 12, r.h - 22))
+                    for tx in (r.left + 4, r.right - 18):
+                        pygame.draw.rect(scr, (190, 180, 205), (tx, r.top + 4, 14, r.h - 8))
+                        pygame.draw.polygon(scr, (110, 70, 150), [(tx - 2, r.top + 6), (tx + 16, r.top + 6), (tx + 7, r.top - 8)])
+                    pygame.draw.polygon(scr, (110, 70, 150), [(r.left + 18, r.top + 20), (r.right - 18, r.top + 20), (sx, r.top + 2)])
+                    pygame.draw.rect(scr, (90, 60, 40), (sx - 7, r.bottom - 18, 14, 14))
+                    pygame.draw.line(scr, (90, 60, 30), (sx, r.top + 2), (sx, r.top - 14), 2)
+                    pygame.draw.polygon(scr, (230, 190, 60), [(sx, r.top - 14), (sx + 12, r.top - 10), (sx, r.top - 6)])
                 elif b.kind == "farm":
                     for i in range(1, 5):
                         pygame.draw.line(scr, (120, 100, 40), (r.left + 4, r.top + i * 11), (r.right - 4, r.top + i * 11), 2)
@@ -886,6 +895,11 @@ class Game:
         what = ("Dead, back soon" if not L.alive else L.doing) if w.hero_auto else "Under your command"
         self.text(f"Lvl {L.level} ({pct}%) {what}"[:40], (PANEL_X + 12, y), self.fs, (200, 190, 240))
         y += 17
+        c = w.consort
+        heirs = len(w.heirs())
+        self.text((f"{L.title} {L.name}, {int(L.age)}" + (f", wed {w.plain_name(c)}" if c else ", unwed")
+                   + (f", {heirs} heir{'s' if heirs != 1 else ''}" if heirs else ""))[:37], (PANEL_X + 12, y), self.fs, (230, 200, 120))
+        y += 17
         self.text(f"Idle: {idle}   Guard slots: {w.guard_slots}", (PANEL_X + 12, y + 2), self.fs, COL["dim"])
         y += 16
         nsites = len(w.sites())
@@ -1189,8 +1203,18 @@ class Game:
             words = [TRAIT_WORDS[t][0 if m.traits[t] >= 0.5 else 1] for t in S.TRAITS]
             lines.append(("Personality: " + ", ".join(words), COL["text"]))
             lines.append((f"Loves {S.JOB_NAMES[m.likes].lower()} work, dislikes {S.JOB_NAMES[m.dislikes].lower()} work. {m.quirk.capitalize()}.", COL["text"]))
-        home = ("the hall" if s.home is w.hall else "a hut") if s.home else None
+        home = ("the hall" if s.home is w.hall else "the palace" if s.home.kind == "palace" else "a hut") if s.home else None
         lines.append((f"Lives in {home}" + (" (crowded)" if w.crowded(s.home) else "") if home else "No home yet", COL["text"]))
+        L = w.leader
+        if s.royal == "consort":
+            lines.append((f"Wed to {L.title} {L.name} on day {L.wed_day}. {L.kids} royal child{'ren' if L.kids != 1 else ''}", (230, 200, 120)))
+        elif s.royal == "heir":
+            line = w.heirs().index(s) + 1 if s in w.heirs() else 0
+            lines.append(("Heir to the throne" if line == 1 else f"Number {line} in line to the throne", (230, 200, 120)))
+        elif s.royal == "dowager":
+            lines.append(("Widowed royal, lives at court", (230, 200, 120)))
+        elif w.can_wed(s):
+            lines.append((f"Single: could marry {L.title} {L.name} (Wed button)", (230, 200, 120)))
         if partner or kin:
             lines.append(((f"Partner: {partner.name}. " if partner else "") + (("Family: " + ", ".join(o.name for o in kin[:4])) if kin else ""), (245, 170, 190)))
         if friends:
@@ -1216,6 +1240,9 @@ class Game:
         self.button((r.right - 24, r.y + 4, 20, 20), "x", lambda: (setattr(self, "person", None), setattr(self, "follow", False)), True, "Close (Esc)", font=self.fs)
         self.button((r.right - 90, r.y + 4, 62, 20), "Following" if self.follow else "Follow", lambda: setattr(self, "follow", not self.follow), True,
                     "Keep the camera on this person", selected=self.follow, font=self.fs)
+        if w.can_wed(s):
+            self.button((r.right - 158, r.y + 4, 64, 20), "Wed hero", lambda: w.wed(s), True,
+                        f"Marry {s.name} to {w.leader.title} {w.leader.name}: they become royal and have princes and princesses", font=self.fs)
         for i, (tab, label) in enumerate((("about", "About"), ("family", "Family tree"))):
             self.button((r.x + 10 + i * 96, r.y + 46, 92, 20), label, lambda tab=tab: setattr(self, "person_tab", tab), True,
                         "", selected=self.person_tab == tab, font=self.fs)
@@ -1266,10 +1293,21 @@ class Game:
             else:
                 pygame.draw.rect(scr, (60, 52, 40) if me else (34, 32, 38), box, border_radius=4)
                 pygame.draw.rect(scr, COL["gold"] if me else (70, 66, 74), box, 1, border_radius=4)
-            col = COL["gold"] if me else COL["text"] if o else COL["dim"]
-            self.text(rec["name"] + (f", {int(o.age)}" if o else ""), (box.centerx, box.y + 8), self.fs, col, center=True)
-            sub = ("Child" if o.child else S.JOB_NAMES[o.job]) if o else (f"died at {rec.get('age', '?')}" if rec["gone"] == "died" else "left")
-            self.text(sub, (box.centerx, box.y + 22), self.fs, (250, 200, 215) if o and o.child else COL["dim"], center=True)
+            L = w.leader
+            ruler = i == L.folk_id
+            words = rec["name"].split(" ", 1)
+            royal = len(words) == 2 and words[0] in ("King", "Queen", "Prince", "Princess", "Consort")
+            nm = words[1] if royal else rec["name"]            # titles show by colour and on the line below
+            age = o.age if o else (L.age if ruler else None)
+            col = COL["gold"] if me else (230, 200, 120) if royal and (o or ruler) else COL["text"] if o or ruler else COL["dim"]
+            self.text(nm + (f", {int(age)}" if age is not None else ""), (box.centerx, box.y + 8), self.fs, col, center=True)
+            if ruler:
+                sub = f"{L.title}, ruling"
+            elif o:
+                sub = (words[0] + ", child" if royal else "Child") if o.child else (words[0] if royal else S.JOB_NAMES[o.job])
+            else:
+                sub = (f"{words[0] + ', d.' if royal else 'died at'} {rec.get('age', '?')}" if rec["gone"] in ("died", "old age") else "left")
+            self.text(sub, (box.centerx, box.y + 22), self.fs, (250, 200, 215) if o and o.child else (200, 175, 110) if royal else COL["dim"], center=True)
         if not any(label for label, _ in rows):
             self.text("No parents or children here yet", (r.x + 10, y + 2), self.fs, COL["dim"])
             y += 20

@@ -113,6 +113,7 @@ class Settler:
         self.cheer = 0.0        # mood from recent breaks, fading
         self.skills = {}        # job -> [level 1-10, prestige stars, xp toward the next level]
         self.home = None        # the house (hut or hall) this settler's family lives in
+        self.royal = None       # None | "consort" (wed to the hero) | "heir" (prince/princess) | "dowager" (widowed consort)
         self.loot = None        # what a scout is bringing home: dict(res=..., people=n, kind=...)
         self.goal = None        # the find a scout is heading for
         self.working = False    # smith standing at the forge
@@ -213,6 +214,14 @@ class Leader:
         self.think_t = 0.0
         self.resting = False
         self.doing = "Looking for something to do"
+        self.name, self.title = S.HERO_NAME, "King"
+        self.age = float(S.HERO_AGE)
+        self.folk_id = 0                    # his record in World.folk (the family tree)
+        self.spouse = None                  # the consort's settler id
+        self.wed_day = None
+        self.kids = 0                       # royal children of this ruler
+        self.last_birth = -99
+        self.reign = 1                      # 1 = the first ruler, 2 = their successor...
 
     @property
     def alive(self):
@@ -263,6 +272,7 @@ class World:
         self.stolen = {}              # what raiders carried off tonight (told at dawn)
         self.alert = None             # set when something needs the player's eye (the UI drops the speed to x1)
         self.folk = {}                # settler id -> record kept for the family tree, also after they leave or die
+        self.folk[0] = dict(name=f"King {S.HERO_NAME}", parents=[], kids=[], gone=None, born=None, kin_of=None, hero=True)
         self.steward = Steward(self)
         self.trade = Trade(self)
         self.tech = Tech(self)
@@ -387,6 +397,7 @@ class World:
     @property
     def housing(self):
         n = self.tier_spec["housing"] + (4 if self.has("charter") else 0)
+        n += sum(self.room(b) for b in self.buildings if b.kind == "palace" and b.built)
         return n + self.levels("hut", lambda x: 3 + x)
 
     def levels(self, kind, f=lambda x: x):
@@ -422,6 +433,8 @@ class World:
         """How many a house holds without crowding."""
         if b is self.hall:
             return self.tier_spec["housing"] + (4 if self.has("charter") else 0)
+        if b.kind == "palace":
+            return S.PALACE_ROOM + 3 * (b.level - 1)
         return 2 + b.level
 
     def households(self):
@@ -468,7 +481,12 @@ class World:
         if not houses:
             return
         free = {b: self.room(b) for b in houses}
-        fams = sorted(self.households(), key=len, reverse=True)
+        pal = self.palace
+        royals = [s for s in self.settlers if s.royal] if pal else []
+        for s in royals:
+            s.home = pal                    # the royal family lives at court
+        fams = [[s for s in fam if not (pal and s.royal)] for fam in self.households()]
+        fams = sorted([f for f in fams if f], key=len, reverse=True)
         placed = []
         for fam in fams:
             old = fam[0].home if all(s.home is fam[0].home for s in fam) else None
@@ -695,7 +713,7 @@ class World:
         elif tid == "chivalry":
             L = self.leader
             frac = L.hp / L.max_hp
-            L.max_hp = 200
+            L.max_hp = 200 + S.HERO_HP_PER * (L.level - 1)
             if L.alive:
                 L.hp = L.max_hp * frac
         self.fx("ring", x=self.hall.x, y=self.hall.y, r=120, ttl=0.8)
@@ -781,6 +799,8 @@ class World:
             return "Needs " + S.TIERS[spec["tier"]]["name"]
         if not self.can_afford(self.build_cost(kind)):
             return "Not enough resources"
+        if spec.get("unique") and self.count(kind, sites=True):
+            return f"You can only have one {spec['name'].lower()}"
         if kind == "outpost":
             if not self.outpost_reach(x, y):
                 return f"Too far: outposts go up to {S.OUTPOST_REACH} past your border or another outpost"
@@ -1033,6 +1053,141 @@ class World:
                 bd.kids, bd.last_birth = kids + 1, self.day
                 self.birth(a, b)
 
+    # ------------------------------------------------------------ the royal family
+    @property
+    def palace(self):
+        return next((b for b in self.buildings if b.kind == "palace" and b.built), None)
+
+    @property
+    def consort(self):
+        sid = self.leader.spouse
+        return next((s for s in self.settlers if s.id == sid), None) if sid is not None else None
+
+    def royals(self):
+        return [s for s in self.settlers if s.royal]
+
+    def heirs(self):
+        return sorted([s for s in self.settlers if s.royal == "heir"], key=lambda s: (s.child, -s.age, s.id))
+
+    def plain_name(self, s):
+        return s.name.split(" ", 1)[1] if s.royal else s.name
+
+    def can_wed(self, s):
+        """Single grown-ups who are not royal can marry the hero, while he has no living spouse."""
+        if self.consort is not None or s.child or s.royal or s.age >= S.FERTILE_AGE - 5:
+            return False
+        return not any(bd.partner for bd in s.mind.bonds.values())
+
+    def wed(self, s):
+        if not self.can_wed(s):
+            return False
+        L = self.leader
+        base = s.name
+        title = "Queen" if base in S.FEMININE_NAMES else "Consort"
+        s.royal, s.name = "consort", f"{title} {base}"
+        L.spouse, L.wed_day, L.kids, L.last_birth = s.id, self.day, 0, -99
+        if s.id in self.folk:
+            self.folk[s.id]["name"] = s.name
+            self.folk[s.id]["wed"] = L.folk_id
+        s.mind.remember(self.time, f"married {L.title} {L.name}")
+        s.mind.grief = 0.0
+        self.society.note(f"{base} married {L.title} {L.name}")
+        self.fx("ring", x=s.x, y=s.y, r=30, ttl=0.9)
+        self.say(f"{L.title} {L.name} has married {base}! Long live the {title.lower()}.", "good")
+        self.update_homes()
+        return True
+
+    def royal_dawn(self):
+        """The hero picks a spouse if you haven't, and the royal couple may have a baby."""
+        L = self.leader
+        c = self.consort
+        if L.spouse is not None and c is None:
+            L.spouse = None                 # the consort died or left: he may wed again
+        if c is None and self.tier >= S.ROYAL_FROM_TIER and self.day >= S.ROYAL_WED_DAY:
+            cands = [s for s in self.settlers if self.can_wed(s)]
+            if cands:
+                self.wed(max(cands, key=lambda s: s.mind.mood + 20 * s.vigor - abs(s.age - 22) + self.rng.uniform(0, 10)))
+            return
+        if (c is None or c.child or c.age >= S.FERTILE_AGE or L.kids >= S.ROYAL_KIDS
+                or self.day - L.last_birth < S.ROYAL_GAP or self.res["food"] < self.upkeep * S.BIRTH_FOOD):
+            return
+        chance = S.ROYAL_BIRTH + (S.PALACE_BIRTH if self.palace else 0.0)
+        if self.rng.random() < chance:
+            self.royal_birth(c)
+
+    def royal_birth(self, c):
+        L = self.leader
+        girl = self.rng.random() < 0.5
+        pool = [n for n in self.name_pool if (n in S.FEMININE_NAMES) == girl] or [n for n in S.SETTLER_NAMES if (n in S.FEMININE_NAMES) == girl]
+        base = self.rng.choice(pool)
+        if base in self.name_pool:
+            self.name_pool.remove(base)
+        home = c.home if c.home in self.buildings else self.hall
+        x, y = self.door(home)
+        s = Settler(x, y, f"{'Princess' if girl else 'Prince'} {base}")
+        s.child, s.born, s.job, s.royal = True, self.day, "child", "heir"
+        s.vigor = round(max(0.0, min(1.0, (c.vigor + 0.7) / 2 + self.rng.uniform(-0.2, 0.2))), 2)
+        s.hp = s.max_hp = S.CHILD_HP
+        self.settlers.append(s)
+        self.stats["births"] = self.stats.get("births", 0) + 1
+        self.stats["royals"] = self.stats.get("royals", 0) + 1
+        self.society.on_birth(s, c, c, other=f"{L.title} {L.name}")
+        self.remember_person(s, parents=(c,))
+        self.folk[s.id]["parents"].append(L.folk_id)
+        if L.folk_id in self.folk:
+            self.folk[L.folk_id]["kids"].append(s.id)
+        L.kids += 1
+        L.last_birth = self.day
+        self.update_homes()
+        self.fx("ring", x=x, y=y, r=24, ttl=0.8)
+        self.say(f"A royal baby! {s.name} is born to {L.title} {L.name} and {c.name}.", "good")
+        return s
+
+    def succession(self):
+        """The ruler dies of old age: the eldest grown heir is crowned, else the consort, else the ablest settler."""
+        L = self.leader
+        old = f"{L.title} {L.name}"
+        if L.folk_id in self.folk:
+            self.folk[L.folk_id]["gone"] = "old age"
+            self.folk[L.folk_id]["age"] = int(L.age)
+        grown = [s for s in self.heirs() if not s.child]
+        heir = grown[0] if grown else None
+        c = self.consort
+        new = heir or (c if c is not None and not c.child else None)
+        if new is None:
+            adults = [s for s in self.settlers if not s.child]
+            new = max(adults, key=lambda s: (s.mind.mood + 10 * sum(v[0] for v in s.skills.values()))) if adults else None
+        keep = max(1, int(L.level * S.HEIR_LEVELS)) if new is heir and heir is not None else 1
+        if c is not None and c is not new:
+            c.royal = "dowager"
+        L.spouse, L.wed_day, L.kids, L.last_birth = None, None, 0, -99
+        if new is not None:
+            base = new.name.split(" ", 1)[1] if new.royal else new.name
+            L.name, L.age, L.folk_id = base, max(float(S.ADULT_AGE), new.age), new.id
+            L.x, L.y = new.x, new.y
+            for g in new.gear:
+                self.res[g] += 1
+            new.gear.clear()
+            self.settlers.remove(new)
+            self.free_settler(new)
+            self.society.on_leave(new)
+            if new.id in self.folk:
+                self.folk[new.id]["name"] = f"{'Queen' if base in S.FEMININE_NAMES else 'King'} {base}"
+        else:
+            L.name, L.age, L.folk_id = f"{S.HERO_NAME} the Younger", 25.0, -L.reign
+            self.folk[L.folk_id] = dict(name=f"King {L.name}", parents=[], kids=[], gone=None, born=None, kin_of=None, hero=True)
+        L.title = "Queen" if L.name in S.FEMININE_NAMES else "King"
+        L.reign += 1
+        L.level, L.xp = keep, 0.0
+        L.max_hp = (200 if self.has("chivalry") else S.LEADER_HP) + S.HERO_HP_PER * (keep - 1)
+        L.hp, L.respawn = L.max_hp, 0.0
+        L.goal = None
+        self.stats["reigns"] = L.reign
+        self.fx("ring", x=L.x, y=L.y, r=34, ttl=1.0)
+        how = "the heir" if new is heir and heir is not None else ("the consort" if new is c and c is not None else "chosen by the people")
+        self.say(f"{old} has died of old age. Long live {L.title} {L.name}, {how} (level {keep})!", "good")
+        self.update_homes()
+
     def lifespan(self, s):
         """The age this settler will die of old age, from their health."""
         lo, hi = S.OLD_AGE
@@ -1053,6 +1208,8 @@ class World:
                 self.grow_up(s)
             elif not s.child and s.age >= self.lifespan(s):
                 self.die_of_age(s)
+        if self.leader.age >= S.HERO_OLD_AGE:
+            self.succession()
 
     def die_of_age(self, s):
         for g in s.gear:
@@ -2409,7 +2566,7 @@ class World:
                 s.wear += S.FAMINE_YEARS
             leave = max(1, short // S.FOOD_PER_SETTLER)
             # the unhappiest leave first
-            order = sorted(self.settlers, key=lambda o: (o.child, o.mind.mood + self.rng.uniform(0, 15)))   # children stay with family
+            order = sorted(self.settlers, key=lambda o: (o.child or bool(o.royal), o.mind.mood + self.rng.uniform(0, 15)))   # children stay with family
             for s in order[:min(leave, len(self.settlers))]:
                 for g in s.gear:
                     self.res[g] += 1
@@ -2421,6 +2578,7 @@ class World:
                 self.stats["lost"] += 1
             self.say(f"Famine! {leave} settler(s) left in the night.", "bad")
         self.births()
+        self.royal_dawn()
         if self.tier == len(S.TIERS) - 1 and self.stats["raids"] > 0:
             self.state = "won"
             self.say("Camelot stands. Your people have built a castle.", "good")
@@ -2496,6 +2654,7 @@ class World:
         for s in self.settlers:
             if not s.child:                     # babies stay 0 until they jump to ADULT_AGE
                 s.age += yrs
+        self.leader.age += yrs
         self._alarm = S.BELL_ALARM if self.bell_level() else 130     # how close raiders get before civilians run
         for s in list(self.settlers):
             self.update_settler(s, dt)

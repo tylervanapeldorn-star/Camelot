@@ -60,6 +60,9 @@ BUILDINGS = {
                        color=(120, 130, 140), desc="A place to meet and gossip. +4 cozy"),
     "statue":     dict(name="Statue",     key="M", build=20, size=(32, 32), cost=dict(stone=80, gold=40),       hp=400, tier=3, deco=True,
                        color=(200, 200, 190), desc="A monument to your people. +8 cozy"),
+    "palace":     dict(name="Palace",     key="", build=40, size=(84, 64), cost=dict(wood=140, stone=80, gold=50, planks=10), hp=900, tier=2,
+                       deco=True, unique=True, color=(170, 150, 200),
+                       desc="Home and court of the royal family (only one). +10 cozy, everyone is happier, more royal babies"),
     "outpost":    dict(name="Outpost",    key="Z", build=22, size=(44, 44), cost=dict(wood=70, stone=40, food=20), hp=360, tier=1,
                        color=(120, 90, 60), range=210, damage=8, rate=1.4,
                        desc="Claims land away from the hall: build inside its ring, drop off goods there, it shoots raiders"),
@@ -148,7 +151,8 @@ UPGRADE_DESC = dict(
     school="+1 scholar slot a level", mine="+1 miner slot a level", garden="+3 cozy a level", well="+4 cozy a level",
     statue="+8 cozy a level", sawmill="+1 sawyer a level", pasture="+1 shepherd a level", brickworks="+1 brickmaker a level",
     weavery="+1 weaver a level", brewery="+1 brewer a level", workshop="+1 toolmaker a level", fletchery="+1 bowyer a level",
-    weaponsmith="+1 bladesmith a level", armorsmith="+1 armorer a level", outpost="+60 to its ring and +30% damage a level")
+    weaponsmith="+1 bladesmith a level", armorsmith="+1 armorer a level", outpost="+60 to its ring and +30% damage a level",
+    palace="+3 royal rooms and +10 cozy a level")
 # outposts: build away from the hall
 OUTPOST_RADIUS = 210       # the ring around a finished outpost where you can build
 OUTPOST_RADIUS_LEVEL = 60  # more ring per upgrade level
@@ -162,7 +166,7 @@ JOB_EXTRA = dict(lodge=1, forge=1, range=2, chapel=1, scoutcamp=1, bakery=1, sch
 # Comfort points from homes, gathering places and decorations (x building level), plus 2 + 2 per settlement
 # tier, minus crowding, hunger and badly damaged buildings. Divided by the population (at least 4) it
 # picks a level, which changes how fast people work, how fast newcomers arrive and how happy everyone is.
-COZY_POINTS = dict(hut=1, bakery=1, tavern=3, chapel=3, market=2, garden=3, well=4, statue=8)
+COZY_POINTS = dict(hut=1, bakery=1, tavern=3, chapel=3, market=2, garden=3, well=4, statue=8, palace=10)
 COZY_LEVELS = (
     dict(name="Bleak",   at=-99, work=0.9,  arrive=1.15, mood=-8),
     dict(name="Plain",   at=0.3, work=1.0,  arrive=1.0,  mood=0),
@@ -463,6 +467,27 @@ SETTLER_NAMES = (
     "Agnes Bors Ector Isolde Lamorak Lionel Lynet Maud Orla Piers Rhys Tristan Una Wulf"
 ).split()
 
+FEMININE_NAMES = set("Alda Cora Edith Elsa Emma Gwen Hilda Joan Lyra Mabel Nell Sabine Tamsin Yara Agnes Isolde Lynet Maud Orla Una "
+                     "Wynn Rowan".split())   # only for royal titles (queen / princess)
+
+# ---- Royal family ----------------------------------------------------------------
+# The hero weds a citizen (pick one on their person card, or he chooses at dawn), and they have princes and
+# princesses. Royals live in the Palace once it stands. The hero ages too: when he dies of old age the eldest
+# grown heir takes the crown and keeps part of his levels; without an heir someone else does, from level 1.
+HERO_NAME = "Arthur"
+HERO_AGE = 24              # the hero's age on day 1 (he ages YEARS_PER_DAY like everyone)
+HERO_OLD_AGE = 72          # ...and dies of old age at this age
+ROYAL_FROM_TIER = 1        # he takes a spouse on his own from Township...
+ROYAL_WED_DAY = 3          # ...and not before this day (time for you to choose on a person card)
+ROYAL_BIRTH = 0.45         # each dawn chance of a royal baby (needs BIRTH_FOOD days of food)
+PALACE_BIRTH = 0.25        # more while the royal family lives in the palace
+ROYAL_GAP = 2              # days between royal babies
+ROYAL_KIDS = 4             # most royal children per ruler
+HEIR_LEVELS = 0.5          # an heir keeps this share of the ruler's levels
+ROYAL_MOOD = 10            # royals' own mood (being royal)
+PALACE_MOOD = 4            # everyone's mood while the royal family has a palace
+PALACE_ROOM = 6            # royals the palace holds at level 1 (+3 a level)
+
 # ---- Personality & relationships (background simulation, see camelot/social.py) ----
 TRAITS = ("bravery", "diligence", "sociability", "temper", "loyalty", "curiosity")
 QUIRKS = ("early riser", "storyteller", "glutton", "pious", "greedy", "gentle", "stubborn", "homesick",
@@ -492,7 +517,7 @@ BELL_ALARM = 300           # with a bell, civilians take cover from raiders this
 HALL_SHOTS = dict(tier=2, range=240, damage=8, rate=1.2)   # from Village the hall's archers shoot too (+3 damage a tier)
 PLAN_ZONE = dict(hut="homes", garden="homes", well="homes", farm="fields", storehouse="crafts", mine="crafts", bakery="crafts", school="square", lodge="crafts",
                  scoutcamp="crafts", forge="crafts", range="crafts", barracks="crafts", tavern="square",
-                 market="square", chapel="square", statue="square", tower="ring",
+                 market="square", chapel="square", statue="square", tower="ring", palace="crafts",
                  sawmill="crafts", pasture="fields", brickworks="crafts", weavery="crafts", brewery="crafts", workshop="crafts",
                  fletchery="crafts", weaponsmith="crafts", armorsmith="crafts",
                  belltower="square", catapult="square")

@@ -246,6 +246,8 @@ class Steward:
             out.append(("weaponsmith", "weapons for the guards"))
         if w.tier >= 2 and fighters >= 8 and w.count("mine") and w.count("weavery") and n("armorsmith") < 1:
             out.append(("armorsmith", "armor for the fighters"))
+        if w.tier >= 2 and w.leader.spouse is not None and n("palace") < 1:
+            out.append(("palace", "a home for the royal family"))
         if w.tier >= 3 and n("chapel") < 1:
             out.append(("chapel", "healers"))
         if n("farm") * 2 < w.pop // 3:

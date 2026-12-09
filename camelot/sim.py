@@ -251,6 +251,8 @@ class World:
         self.spawn_t = 0.0
         self.raid_info = None      # dict(title, count, angle) while a raid is live
         self.log = []              # (time, text, kind)
+        self.made, self.used = {}, {}             # goods made and used today (economy)
+        self.made_last, self.used_last = {}, {}
         self.effects = []          # dict(kind, ...) short-lived visuals
         self.state = "playing"     # playing | won | lost
         self.stats = dict(kills=0, raids=0, settlers=0, lost=0, finds=0)
@@ -356,6 +358,10 @@ class World:
                 pts -= 2
         pts -= S.CROWD_COZY * self.crowding()
         pts += round(S.INNKEEPER_COZY * self.skilled("innkeeper"))
+        if self.res["cloth"] > 0:
+            pts += self.pop // S.CLOTH_COZY          # well dressed
+        if self.res["ale"] > 0:
+            pts += S.ALE_COZY * self.count("tavern")  # ale on tap
         if self.res["food"] < self.upkeep:
             pts -= math.ceil(self.pop * 0.5)
         return pts
@@ -457,7 +463,7 @@ class World:
 
     @property
     def work_mult(self):
-        return self.cozy_spec["work"]
+        return self.cozy_spec["work"] * (S.TOOL_BOOST if self.res["tools"] > 0 else 1.0)
 
     # ------------------------------------------------------------ building upgrades
     def building_upgrade_cost(self, b):
@@ -871,7 +877,7 @@ class World:
             fit += S.SKILL_FIT * (k[0] - 1 + S.SKILL_MAX * k[1])
         if job in ("guard", "archer"):
             fit += 2.0 * t["bravery"] + 0.5 * t["loyalty"]
-        elif job in ("builder", "mason", "woodcutter", "smith"):
+        elif job in ("builder", "mason", "woodcutter", "smith") or job in S.CRAFTERS:
             fit += 1.5 * t["diligence"]
         elif job == "miner":
             fit += t["diligence"] + 0.5 * t["bravery"]
@@ -965,6 +971,8 @@ class World:
             self.update_guard(s, dt)
         elif s.job in ("baker", "innkeeper", "merchant", "scholar"):
             self.update_station(s, dt)
+        elif s.job in S.CRAFTERS:
+            self.update_crafter(s, dt)
         elif s.job == "builder":
             self.builders.update(s, dt)
         elif s.job in ("woodcutter", "mason"):
@@ -1058,6 +1066,53 @@ class World:
                 if s.job == "baker":
                     self.fx("text", x=b.x, y=b.y - b.h / 2 - 6, text="bread", color=(235, 205, 150), ttl=0.9)
 
+    # ------------------------------------------------------------ the economy
+    def note_made(self, g, v):
+        self.made[g] = self.made.get(g, 0) + v
+
+    def can_craft(self, rec):
+        spare = lambda g: self.upkeep * S.FOOD_SPARE if g == "food" else 0
+        return all(self.res[g] >= v + spare(g) for g, v in rec["inp"].items())
+
+    def update_crafter(self, s, dt):
+        """Sawyers, shepherds, brickmakers, weavers, brewers and toolmakers turn goods into better goods at their workshop."""
+        kind = S.JOB_SLOTS[s.job][0]
+        b = self.workplace(s, kind)
+        s.working = False
+        if b is None:
+            self.update_idle(s, dt)
+            return
+        if not self.move(s, *self.work_spot(b, s), S.SETTLER_SPEED, dt):
+            return
+        rec = S.RECIPES[kind]
+        if not self.can_craft(rec):
+            s.timer = 0
+            s.short = True                  # waiting for inputs
+            return
+        s.short = False
+        s.working = True
+        s.timer += dt * self.work_mult * self.skill(s) * (1 + 0.25 * (b.level - 1))
+        if s.timer >= rec["time"]:
+            s.timer = 0
+            for g, v in rec["inp"].items():
+                self.res[g] -= v
+                self.used[g] = self.used.get(g, 0) + v
+            for g, v in rec["out"].items():
+                self.res[g] += v
+                self.made[g] = self.made.get(g, 0) + v
+            g, v = next(iter(rec["out"].items()))
+            self.fx("text", x=b.x, y=b.y - b.h / 2 - 6, text=f"+{v} {g}", color=(230, 210, 160), ttl=0.9)
+
+    def wear_goods(self):
+        """Dawn: tools wear out, cloth is worn, taverns pour ale."""
+        use = dict(tools=math.ceil(sum(1 for s in self.settlers if s.job != "idle") / S.TOOL_WEAR),
+                   cloth=math.ceil(self.pop / S.CLOTH_USE), ale=S.ALE_USE * self.count("tavern"))
+        for g, v in use.items():
+            v = min(v, self.res[g])
+            self.res[g] -= v
+            if v:
+                self.used[g] = self.used.get(g, 0) + v
+
     def update_idle(self, s, dt):
         if dist(s.x, s.y, *s.wander) < 6 or self.rng.random() < dt * 0.05:
             a = self.rng.random() * math.tau
@@ -1070,7 +1125,9 @@ class World:
         if s.carry >= self.carry_max or (s.carry > 0 and s.target is None and s.timer < 0):
             drop = self.nearest_dropoff(s.x, s.y)
             if self.move(s, drop.x, drop.y + drop.h / 2 + 6, S.SETTLER_SPEED, dt):
-                self.res[s.carry_res or res] += s.carry + (drop.level - 1 if drop.kind == "storehouse" else 0)
+                got = s.carry + (drop.level - 1 if drop.kind == "storehouse" else 0)
+                self.res[s.carry_res or res] += got
+                self.note_made(s.carry_res or res, got)
                 s.carry = 0
                 s.target = None
                 s.timer = 0
@@ -1153,6 +1210,7 @@ class World:
             if s.timer >= self.farm_time / (1 + 0.25 * (farm.level - 1)) / self.skill(s):
                 s.timer = 0
                 self.res["food"] += 1
+                self.note_made("food", 1)
                 self.fx("text", x=s.x, y=s.y - 14, text="+1 food", color=(230, 200, 80), ttl=0.8)
 
     def update_hunter(self, s, dt):
@@ -1179,6 +1237,7 @@ class World:
         elif s.phase == "back":
             if self.move(s, *self.work_spot(lodge, s), S.SETTLER_SPEED, dt):
                 self.res["food"] += s.carry
+                self.note_made("food", s.carry)
                 self.fx("text", x=s.x, y=s.y - 14, text=f"+{s.carry} food", color=(230, 200, 80), ttl=0.8)
                 s.carry = 0
                 s.phase = None
@@ -1673,12 +1732,17 @@ class World:
         self.finds = [f for f in self.finds if not f.taken]
         for _ in range(S.FINDS_PER_DAWN):
             self.add_find()
+        self.wear_goods()
+        self.made_last, self.used_last = self.made, self.used   # yesterday's figures, for the economy panel
+        self.made, self.used = {}, {}
         eaten = self.upkeep
         gold = S.TAX_PER_SETTLER * self.pop + self.levels("market", lambda x: int(self.pop * (1 + 0.5 * x)))
         gold += round(S.MERCHANT_GOLD * self.skilled("merchant"))
         if self.has("coinage"):
             gold += self.pop
         self.res["gold"] += gold
+        self.used["food"] = self.used.get("food", 0) + min(eaten, self.res["food"])
+        self.note_made("gold", gold)
         if self.res["food"] >= eaten:
             self.res["food"] -= eaten
             self.say(f"Dawn of day {self.day}. Ate {eaten} food, collected {gold} gold.", "info")

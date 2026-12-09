@@ -13,9 +13,11 @@ VIEW_W, VIEW_H = PANEL_X, S.SCREEN_H - S.TOP_BAR - S.BOTTOM_BAR
 COL = dict(grass=(74, 110, 62), grass2=(68, 103, 57), ui=(30, 28, 34), ui2=(46, 42, 52), text=(235, 230, 215),
            dim=(160, 155, 145), good=(120, 210, 120), bad=(230, 100, 90), gold=(240, 205, 80))
 RES_COL = dict(wood=(170, 120, 70), stone=(170, 170, 185), food=(220, 190, 80), gold=(240, 205, 80),
-               crowns=(200, 215, 235), clay=(185, 105, 70), iron=(120, 130, 150), herbs=(110, 190, 100))
+               crowns=(200, 215, 235), clay=(185, 105, 70), iron=(120, 130, 150), herbs=(110, 190, 100),
+               planks=(200, 160, 100), bricks=(180, 80, 60), tools=(150, 160, 175), wool=(235, 235, 220), cloth=(170, 140, 210), ale=(200, 150, 50))
 RES_OPEN = dict(clay=1, iron=2)   # settlement tier when a resource shows in the top bar (or once you have some)
-TRADE_RECT = pygame.Rect(170, 150, 560, 330)
+TRADE_RECT = pygame.Rect(170, 50, 560, 440)
+ECON_RECT = pygame.Rect(120, 50, 660, 470)
 PICK_RECT = pygame.Rect(8, S.TOP_BAR + 22, 290, 140)
 TECH_RECT = pygame.Rect(14, 44, 1022, 580)
 BRANCH_COL = [(150, 110, 60), (150, 160, 60), (170, 70, 60), (90, 110, 170)]
@@ -53,7 +55,8 @@ def skill_str(k):
 
 JOB_LABEL = dict(woodcutter="Woodcutters", builder="Builders", mason="Masons", miner="Miners", farmer="Farmers", guard="Guards",
                  hunter="Hunters", scout="Scouts", baker="Bakers", innkeeper="Innkeepers",
-                 merchant="Merchants", scholar="Scholars", smith="Smiths", archer="Archers", healer="Healers")
+                 merchant="Merchants", scholar="Scholars", smith="Smiths", archer="Archers", healer="Healers",
+                 sawyer="Sawyers", shepherd="Shepherds", brickmaker="Brickmakers", weaver="Weavers", brewer="Brewers", toolmaker="Toolmakers")
 JOB_TIP = dict(woodcutter="Cut trees for wood", builder="Build sites, repair damage, else cut wood",
                mason="Quarry rocks for stone (and dig clay from Township)",
                miner="Dig iron, and gold from veins at Town. Needs a Mine (3 each)", farmer="Work farms (2 each), else pick berries",
@@ -65,7 +68,12 @@ JOB_TIP = dict(woodcutter="Cut trees for wood", builder="Build sites, repair dam
                scholar="Study: research 30% faster each. Needs a School (2 each)",
                smith="+15% damage to guards, archers, towers. Needs a Forge (2 each)",
                guard="Fight raiders up close", archer="Shoot raiders from range. Needs an Archery Range (3 each)",
-               healer="Mend wounded settlers and you. Needs a Chapel (2 each)")
+               healer="Mend wounded settlers and you. Needs a Chapel (2 each)",
+               sawyer="Saw 3 wood into 2 planks. Needs a Sawmill (2 each)", shepherd="Keep sheep for wool. Needs a Pasture (2 each)",
+               brickmaker="Fire 2 clay and 1 wood into 2 bricks. Needs a Brickworks (2 each)",
+               weaver="Weave 2 wool into 1 cloth. Needs a Weavery (2 each)",
+               brewer="Brew 3 food into 2 ale, only with food to spare. Needs a Brewery (2 each)",
+               toolmaker="Make tools from 1 iron and 1 plank. Needs a Workshop (2 each)")
 SPEEDS = [1, 2, 4, 8]
 
 
@@ -102,6 +110,7 @@ class Game:
         self.paused = False
         self.help = True
         self.trading = False     # trade window open
+        self.econ = False        # economy window open
         self.trade_i = 0         # which neighbour the window shows
         self.teching = False     # tech tree open (pauses the game)
         self.msg = ("", 0)
@@ -177,6 +186,10 @@ class Game:
                 self.follow = False
                 self.trading = False
                 self.teching = False
+                self.econ = False
+            elif ev.key == pygame.K_e and not self.teching:
+                self.econ = not self.econ
+                self.trading = False
             elif ev.key == pygame.K_k:
                 self.teching = not self.teching
                 self.trading = False
@@ -185,6 +198,7 @@ class Game:
             elif ev.key == pygame.K_t:
                 if w.trade.partners():
                     self.trading = not self.trading
+                    self.econ = False
                 else:
                     self.trading = False
                     self.flash("No one to trade with: wait for a caravan or build a Market")
@@ -216,7 +230,7 @@ class Game:
                 self.new_game()
             elif ev.unicode:
                 for k, spec in S.BUILDINGS.items():
-                    if spec["key"].lower() == ev.unicode.lower():
+                    if spec["key"] and spec["key"].lower() == ev.unicode.lower():
                         self.sel = None if self.sel == k else k
         elif ev.type == pygame.MOUSEBUTTONDOWN:
             mx, my = self.mouse_pos()
@@ -226,6 +240,8 @@ class Game:
                         cb()
                         return
                 if self.teching:
+                    return
+                if self.econ and ECON_RECT.collidepoint(mx, my):
                     return
                 if self.trading and TRADE_RECT.collidepoint(mx, my):
                     return
@@ -272,7 +288,7 @@ class Game:
         keys = pygame.key.get_pressed()
         mv = (keys[pygame.K_d] - keys[pygame.K_a] + keys[pygame.K_RIGHT] - keys[pygame.K_LEFT],
               keys[pygame.K_s] - keys[pygame.K_w] + keys[pygame.K_DOWN] - keys[pygame.K_UP])
-        act = keys[pygame.K_SPACE] or keys[pygame.K_e]
+        act = keys[pygame.K_SPACE]
         if self.painting and self.sel:
             mx, my = self.mouse_pos()
             if self.in_view(mx, my) and pygame.mouse.get_pressed()[0]:
@@ -422,6 +438,25 @@ class Game:
                 pygame.draw.rect(scr, (30, 25, 20), r, 2)
                 if b.kind == "tower":
                     pygame.draw.circle(scr, (220, 220, 200), (sx, sy), 6)
+                elif b.kind == "sawmill":
+                    pygame.draw.circle(scr, (200, 200, 210), (r.right - 10, r.top + 10), 7, 2)
+                    pygame.draw.rect(scr, (200, 160, 100), (r.left + 6, r.bottom - 12, r.width - 24, 6))
+                elif b.kind == "pasture":
+                    for i in range(3):
+                        pygame.draw.ellipse(scr, (240, 240, 230), (r.left + 8 + i * 18, r.top + 12 + (i % 2) * 12, 12, 8))
+                elif b.kind == "brickworks":
+                    pygame.draw.rect(scr, (90, 50, 40), (r.right - 14, r.top - 10, 8, 14))
+                    for i in range(3):
+                        pygame.draw.rect(scr, (200, 100, 70), (r.left + 6 + i * 10, r.bottom - 10, 8, 5))
+                elif b.kind == "weavery":
+                    for i in range(4):
+                        pygame.draw.line(scr, (240, 230, 250), (r.left + 10 + i * 8, r.top + 8), (r.left + 10 + i * 8, r.bottom - 8), 1)
+                elif b.kind == "brewery":
+                    for i in range(2):
+                        pygame.draw.ellipse(scr, (120, 80, 30), (r.left + 8 + i * 16, r.bottom - 16, 12, 14))
+                elif b.kind == "workshop":
+                    pygame.draw.line(scr, (210, 210, 220), (sx - 8, sy + 8), (sx + 8, sy - 8), 3)
+                    pygame.draw.line(scr, (160, 110, 60), (sx - 8, sy - 8), (sx + 8, sy + 8), 3)
                 elif b.kind == "outpost":
                     pygame.draw.polygon(scr, (90, 65, 40), [(r.left - 2, r.top + 4), (r.right + 2, r.top + 4), (sx, r.top - 12)])
                     pygame.draw.line(scr, (60, 40, 25), (sx, r.top - 12), (sx, r.top - 28), 2)
@@ -641,16 +676,22 @@ class Game:
                     self.tooltip += ". Also " + ", ".join(f"{S.JOB_NAMES[j].lower()} {skill_str(s.skills[j])}" for _, _, j in other)
         pygame.draw.rect(scr, COL["ui"], (0, 0, S.SCREEN_W, S.TOP_BAR))
         x = 10
-        for k in S.RESOURCES:
+        for k in S.RAW:
             if w.res[k] <= 0 and w.tier < RES_OPEN.get(k, 0):
                 continue
             pygame.draw.circle(scr, RES_COL[k], (x + 6, 17), 6)
             r = self.text(f"{w.res[k]}", (x + 16, 8), self.f)
-            x = r.right + (12 if len(S.RESOURCES) > 5 else 20)
+            x = r.right + 12
+        made = [g for g in S.RESOURCES if g not in S.RAW]
+        if w.tier >= 1 or any(w.res[g] for g in made):   # made goods: one button, E opens the economy
+            r = pygame.Rect(x, 5, 74, 24)
+            self.button(r, f"Goods {sum(w.res[g] for g in made)}", lambda: setattr(self, "econ", not self.econ), True,
+                        "Made goods: " + ", ".join(f"{w.res[g]} {g}" for g in made) + ". E: the economy", selected=self.econ, font=self.fs)
+            x = r.right + 10
         r = self.text(f"Pop {w.pop}/{w.housing}", (x + 10, 8), self.f, COL["good"] if w.pop < w.housing else COL["dim"])
         x = r.right + 24
         upkeep = w.upkeep
-        r = self.text(f"Upkeep {upkeep} food", (x, 8), self.f, COL["bad"] if w.res["food"] < upkeep else COL["dim"])
+        r = self.text(f"Eats {upkeep}", (x, 8), self.f, COL["bad"] if w.res["food"] < upkeep else COL["dim"])
         x = r.right + 20
         cz, cs = w.cozy, w.cozy_spec
         lv = cz["level"] if cz else 1
@@ -698,7 +739,7 @@ class Game:
             self.button(rect, "", cb, not locked, f"{spec['name']}: {spec['desc']}", selected=(self.sel == k))
             rr = pygame.Rect(rect)
             tc = COL["dim"] if locked else COL["text"]
-            self.text(f"{spec['key']} {spec['name']}", (rr.x + 6, rr.y + 3), self.fs, tc)
+            self.text(f"{spec['key']} {spec['name']}".strip(), (rr.x + 6, rr.y + 3), self.fs, tc)
             if locked:
                 self.text(f"needs {S.TIERS[spec['tier']]['name']}", (rr.x + 6, rr.y + 20), self.fs, COL["bad"])
             else:
@@ -738,6 +779,7 @@ class Game:
         counts = {j: sum(1 for s in w.settlers if s.job == j) for j in S.JOBS}
         idle = sum(1 for s in w.settlers if s.job == "idle")
         shown = [j for j in S.JOBS if w.job_cap(j) > 0 or counts[j] or w.quota[j]]   # jobs without their building stay hidden
+        rh = 22 if len(shown) <= 14 else 18          # squeeze rows when many jobs are open
         for j in shown:
             locked = w.job_cap(j) == 0
             pygame.draw.circle(scr, S.JOB_COLORS[j], (PANEL_X + 18, y + 10), 5)
@@ -748,11 +790,11 @@ class Game:
             if doers:
                 best = max(doers, key=lambda o: w.skill(o))
                 tip += f". Best: {best.name}, {skill_str(best.skills.get(j))}"
-            self.button((PANEL_X + 175, y, 22, 20), "-", lambda j=j: self.quota_click(j, -1), True, tip, font=self.f)
-            self.button((PANEL_X + 200, y, 22, 20), "+", lambda j=j: self.quota_click(j, 1), True, tip, font=self.f)
+            self.button((PANEL_X + 175, y, 22, rh - 2), "-", lambda j=j: self.quota_click(j, -1), True, tip, font=self.f)
+            self.button((PANEL_X + 200, y, 22, rh - 2), "+", lambda j=j: self.quota_click(j, 1), True, tip, font=self.f)
             if pygame.Rect(PANEL_X + 8, y, 165, 20).collidepoint(self.mouse_pos()):
                 self.tooltip = tip
-            y += 22
+            y += rh
         if len(shown) < len(S.JOBS):
             self.text(f"+{len(S.JOBS) - len(shown)} more jobs need their buildings", (PANEL_X + 12, y), self.fs, COL["dim"])
             if pygame.Rect(PANEL_X + 8, y, 220, 16).collidepoint(self.mouse_pos()):
@@ -843,6 +885,8 @@ class Game:
             self.text(self.msg[0], (PANEL_X // 2, S.TOP_BAR + 40), self.fb, COL["gold"], center=True)
         if self.trading:
             self.draw_trade()
+        if self.econ:
+            self.draw_econ()
         if self.teching:
             self.draw_tech()
         if self.tooltip:
@@ -866,6 +910,7 @@ class Game:
                 "Skill   people get better at a job by doing it (levels 1-10). Masters then earn prestige stars. Hover someone to see",
                 "Builders       construct sites and repair damage. Hold SPACE at a site to build it yourself",
                 "Walls          drag with the mouse to paint a line",
+                "Economy (E)    sawmills, pastures, brickworks, weaveries, breweries and workshops turn raw goods into planks, bricks, wool, cloth, ale and tools",
                 "Jobs panel     set how many of each job you want (hover a job to see what it does)",
                 "Hunters, scouts, smiths, archers, healers need a lodge, scout camp, forge, range or chapel",
                 "Bakers, innkeepers, merchants, scholars work at a bakery, tavern, market or school. Folk sleep at night",
@@ -985,6 +1030,52 @@ class Game:
         self.button((x, r.bottom - 30, r.w - 20, 24), f"[Y] Upgrade to level {b.level + 1}", self.upgrade_pick,
                     err is None, err or "Upgrade this building", font=self.fs)
 
+    def draw_econ(self):
+        """The economy: every good with stock, made and used yesterday and its price; then each workshop."""
+        w, scr = self.w, self.screen
+        r = ECON_RECT
+        pygame.draw.rect(scr, (24, 22, 28), r, border_radius=6)
+        pygame.draw.rect(scr, (120, 110, 90), r, 2, border_radius=6)
+        self.text("Economy", (r.x + 16, r.y + 10), self.fb, COL["gold"])
+        self.button((r.right - 30, r.y + 8, 22, 22), "x", lambda: setattr(self, "econ", False), True, "Close (E)", font=self.fs)
+        partners = w.trade.partners() or w.trade.communities
+        y = r.y + 46
+        for i, h in enumerate(("Good", "Stock", "Made", "Used", "Sells for")):
+            self.text(h, (r.x + 18 + (0, 110, 170, 230, 290)[i], y), self.fs, COL["dim"])
+        self.text("Yesterday's figures. Prices per unit at the best neighbour.", (r.x + 380, y), self.fs, COL["dim"])
+        y += 18
+        for g in S.RESOURCES:
+            pygame.draw.circle(scr, RES_COL[g], (r.x + 24, y + 8), 5)
+            self.text(g.capitalize(), (r.x + 34, y), self.fs, COL["text"])
+            self.text(str(w.res[g]), (r.x + 128, y), self.fs, COL["text"])
+            self.text(str(w.made_last.get(g, 0)), (r.x + 188, y), self.fs, COL["good"])
+            self.text(str(w.used_last.get(g, 0)), (r.x + 248, y), self.fs, COL["bad"])
+            if g in S.TRADE_GOODS and partners:
+                self.text(f"{max(c.sell_price(g) for c in partners):.1f}", (r.x + 308, y), self.fs, COL["gold"])
+            y += 17
+        x, y = r.x + 380, r.y + 84
+        self.text("Workshops", (x, y), self.f, COL["gold"])
+        y += 22
+        for kind, rec in S.RECIPES.items():
+            spec = S.BUILDINGS[kind]
+            n = w.count(kind)
+            workers = [s for s in w.settlers if s.job == rec["job"]]
+            ins = " + ".join(f"{v} {g}" for g, v in rec["inp"].items()) or "sheep"
+            outs = " + ".join(f"{v} {g}" for g, v in rec["out"].items())
+            col = COL["text"] if n else COL["dim"]
+            self.text(f"{spec['name']} x{n}" + (f", {len(workers)} {S.JOB_NAMES[rec['job']].lower()}s" if n else f" (needs {S.TIERS[spec['tier']]['name']})" if spec['tier'] > w.tier else " (none built)"), (x, y), self.fs, col)
+            y += 15
+            short = n and workers and not any(s.working for s in workers)
+            self.text(f"  {ins} -> {outs}" + ("   waiting for goods" if short else ""), (x, y), self.fs, COL["bad"] if short else COL["dim"])
+            y += 19
+        y += 6
+        self.text("What made goods do", (x, y), self.f, COL["gold"])
+        y += 20
+        for line in (f"Tools: all work x{S.TOOL_BOOST} while you have some", f"Cloth: +1 cozy per {S.CLOTH_COZY} people",
+                     f"Ale: +{S.ALE_COZY} cozy per tavern", "Planks, bricks: buildings and upgrades", "Everything sells for crowns (T)"):
+            self.text(line, (x, y), self.fs, COL["dim"])
+            y += 16
+
     def draw_trade(self):
         w, scr = self.w, self.screen
         partners = w.trade.partners()
@@ -1010,15 +1101,15 @@ class Game:
         self.text(f"Buy {S.TRADE_LOT}", (r.x + 390, y), self.fs, COL["dim"])
         y += 22
         for g in S.TRADE_GOODS:
-            pygame.draw.circle(scr, RES_COL[g], (r.x + 24, y + 13), 6)
-            self.text(g.capitalize(), (r.x + 36, y + 5), self.f)
-            self.text(str(w.res[g]), (r.x + 120, y + 5), self.f)
+            pygame.draw.circle(scr, RES_COL[g], (r.x + 24, y + 11), 6)
+            self.text(g.capitalize(), (r.x + 36, y + 3), self.f)
+            self.text(str(w.res[g]), (r.x + 120, y + 3), self.f)
             sp, bp = c.lot_sell(g), c.lot_buy(g)
-            self.button((r.x + 220, y, 140, 26), f"+{sp} crowns", lambda g=g: self.flash(w.trade.sell(c, g) or ""),
+            self.button((r.x + 220, y, 140, 22), f"+{sp} crowns", lambda g=g: self.flash(w.trade.sell(c, g) or ""),
                         w.res[g] >= 1, f"Sell up to {S.TRADE_LOT} {g}", font=self.fs)
-            self.button((r.x + 380, y, 140, 26), f"-{bp} crowns", lambda g=g: self.flash(w.trade.buy(c, g) or ""),
+            self.button((r.x + 380, y, 140, 22), f"-{bp} crowns", lambda g=g: self.flash(w.trade.buy(c, g) or ""),
                         w.res["crowns"] >= bp, f"Buy {S.TRADE_LOT} {g}", font=self.fs)
-            y += 34
+            y += 25
         how = "Your Market trades with every neighbour." if w.trade.has_market else \
             f"The caravan leaves in {max(0, int(w.trade.caravan.stay))}s. A Market lets you trade any time."
         self.text(how, (r.x + 18, r.bottom - 44), self.fs, COL["dim"])

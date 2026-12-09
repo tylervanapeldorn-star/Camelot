@@ -11,17 +11,18 @@ SIDE_PANEL = 230
 DAY_LEN = 110.0      # seconds of daylight
 NIGHT_LEN = 40.0    # minimum seconds of night (raids must also be cleared)
 
-RESOURCES = ("wood", "stone", "food", "gold", "crowns", "clay", "iron", "herbs")   # crowns: the coin every community accepts (trade)
-START_RESOURCES = dict(wood=0, stone=0, food=10, gold=0, crowns=0, clay=0, iron=0, herbs=0)
+RESOURCES = ("wood", "stone", "food", "gold", "crowns", "clay", "iron", "herbs", "planks", "bricks", "tools", "wool", "cloth", "ale")   # crowns: the coin every community accepts (trade)
+START_RESOURCES = dict(wood=0, stone=0, food=10, gold=0, crowns=0, clay=0, iron=0, herbs=0, planks=0, bricks=0, tools=0, wool=0, cloth=0, ale=0)
+RAW = ("wood", "stone", "food", "gold", "crowns", "clay", "iron", "herbs")   # shown in the top bar; the rest are made goods (E opens the economy)
 
 # ---- Settlement tiers -------------------------------------------------------
 TIERS = [
     dict(name="Camp",       radius=260, housing=2,  pop=0,  hall_hp=400,  cost={}),
     dict(name="Township",   radius=360, housing=4,  pop=4,  hall_hp=700,  cost=dict(wood=60, stone=15, food=20)),
     dict(name="Village",    radius=460, housing=6,  pop=9,  hall_hp=1100, cost=dict(wood=220, stone=100, food=80, gold=40)),
-    dict(name="Town",       radius=560, housing=8,  pop=15, hall_hp=1600, cost=dict(wood=380, stone=260, food=150, gold=120)),
-    dict(name="Stronghold", radius=660, housing=10, pop=22, hall_hp=2400, cost=dict(wood=550, stone=520, food=220, gold=260)),
-    dict(name="Castle",     radius=760, housing=14, pop=30, hall_hp=3500, cost=dict(wood=800, stone=900, food=300, gold=500)),
+    dict(name="Town",       radius=560, housing=8,  pop=15, hall_hp=1600, cost=dict(wood=380, stone=260, food=150, gold=120, planks=20)),
+    dict(name="Stronghold", radius=660, housing=10, pop=22, hall_hp=2400, cost=dict(wood=450, stone=420, food=220, gold=260, planks=30, bricks=25, tools=6)),
+    dict(name="Castle",     radius=760, housing=14, pop=30, hall_hp=3500, cost=dict(wood=600, stone=700, food=300, gold=500, bricks=40, tools=12, cloth=15)),
 ]
 
 # ---- Buildings ---------------------------------------------------------------
@@ -68,9 +69,40 @@ BUILDINGS = {
                        color=(190, 130, 80), desc="2 bakers: bread makes the food eaten at dawn go further"),
     "school":     dict(name="School",     key="I", build=20, size=(60, 46), cost=dict(wood=60, stone=50, gold=20, clay=20), hp=220, tier=2, workers=2,
                        color=(150, 120, 150), desc="2 scholars: research goes faster"),
-    "chapel":     dict(name="Chapel",     key="C", build=24, size=(54, 62), cost=dict(wood=80, stone=120, gold=60), hp=300, tier=3,
+    "chapel":     dict(name="Chapel",     key="C", build=24, size=(54, 62), cost=dict(wood=80, stone=120, gold=60, bricks=20), hp=300, tier=3,
                        color=(200, 195, 175), desc="+2 healer slots. Healers mend the wounded"),
+    # ---- the economy: workshops that turn raw goods into made goods (see RECIPES). No hotkey: pick them in the build bar.
+    "sawmill":    dict(name="Sawmill",    key="", build=14, size=(54, 42), cost=dict(wood=50, stone=15),          hp=200, tier=1, workers=2,
+                       color=(150, 110, 70), desc="2 sawyers: 3 wood into 2 planks"),
+    "pasture":    dict(name="Pasture",    key="", build=10, size=(64, 48), cost=dict(wood=35),                    hp=120, tier=1, workers=2,
+                       color=(120, 160, 80), desc="2 shepherds: sheep give wool"),
+    "brickworks": dict(name="Brickworks", key="", build=16, size=(52, 44), cost=dict(wood=30, stone=30, clay=10), hp=240, tier=1, workers=2,
+                       color=(170, 90, 60), desc="2 brickmakers: 2 clay and 1 wood into 2 bricks"),
+    "weavery":    dict(name="Weavery",    key="", build=16, size=(50, 42), cost=dict(wood=50, planks=10),         hp=180, tier=2, workers=2,
+                       color=(180, 160, 200), desc="2 weavers: 2 wool into 1 cloth"),
+    "brewery":    dict(name="Brewery",    key="", build=16, size=(54, 44), cost=dict(wood=50, stone=20, planks=10), hp=200, tier=2, workers=2,
+                       color=(160, 120, 60), desc="2 brewers: 3 food into 2 ale (only with food to spare)"),
+    "workshop":   dict(name="Workshop",   key="", build=18, size=(54, 44), cost=dict(wood=40, stone=40, planks=15, iron=10), hp=240, tier=2, workers=2,
+                       color=(120, 110, 100), desc="2 toolmakers: 1 iron and 1 plank into 1 tools"),
 }
+# what each workshop makes: inputs used and outputs made per cycle of "time" seconds of work
+RECIPES = {
+    "sawmill":    dict(job="sawyer",     inp=dict(wood=3),           out=dict(planks=2), time=5.0),
+    "pasture":    dict(job="shepherd",   inp=dict(),                 out=dict(wool=1),   time=7.0),
+    "brickworks": dict(job="brickmaker", inp=dict(clay=2, wood=1),   out=dict(bricks=2), time=6.0),
+    "weavery":    dict(job="weaver",     inp=dict(wool=2),           out=dict(cloth=1),  time=7.0),
+    "brewery":    dict(job="brewer",     inp=dict(food=3),           out=dict(ale=2),    time=7.0),
+    "workshop":   dict(job="toolmaker",  inp=dict(iron=1, planks=1), out=dict(tools=1),  time=8.0),
+}
+CRAFTERS = tuple(r["job"] for r in RECIPES.values())
+# what made goods do while you have some in store, and how fast they are used up (each dawn)
+TOOL_BOOST = 1.2           # all work 20% faster with tools in store...
+TOOL_WEAR = 12             # ...wearing out 1 tool per this many workers a day
+CLOTH_COZY = 8             # 1 cozy per this many settlers while there is cloth...
+CLOTH_USE = 20             # ...using 1 cloth per this many settlers a day
+ALE_COZY = 3               # each tavern +3 cozy while there is ale...
+ALE_USE = 2                # ...each tavern pours 2 ale a day
+FOOD_SPARE = 3             # brewers only take food beyond this many days of upkeep
 WALL_GRID = 28
 
 # ---- Building upgrades -----------------------------------------------------------
@@ -87,14 +119,16 @@ UPGRADE_DESC = dict(
     range="+2 archer slots a level", forge="+1 smith slot a level (and +1 to the smith cap)",
     chapel="+1 healer slot, healing 30% faster and +3 cozy a level", bakery="+1 baker slot a level",
     school="+1 scholar slot a level", mine="+1 miner slot a level", garden="+3 cozy a level", well="+4 cozy a level",
-    statue="+8 cozy a level", outpost="+60 to its ring and +30% damage a level")
+    statue="+8 cozy a level", sawmill="+1 sawyer a level", pasture="+1 shepherd a level", brickworks="+1 brickmaker a level",
+    weavery="+1 weaver a level", brewery="+1 brewer a level", workshop="+1 toolmaker a level", outpost="+60 to its ring and +30% damage a level")
 # outposts: build away from the hall
 OUTPOST_RADIUS = 210       # the ring around a finished outpost where you can build
 OUTPOST_RADIUS_LEVEL = 60  # more ring per upgrade level
 OUTPOST_MAX = 3            # most outposts the steward builds (1, +1 per two tiers)
 OUTPOST_TOWERS = (1, 2)    # towers the steward puts in each outpost ring: before / from Town
 OUTPOST_REACH = 500        # an outpost can go this far past your border or another outpost's ring
-JOB_EXTRA = dict(lodge=1, forge=1, range=2, chapel=1, scoutcamp=1, bakery=1, school=1, tavern=1, market=1, mine=1)   # extra job slots per level above 1
+JOB_EXTRA = dict(lodge=1, forge=1, range=2, chapel=1, scoutcamp=1, bakery=1, school=1, tavern=1, market=1, mine=1,
+                 sawmill=1, pasture=1, brickworks=1, weavery=1, brewery=1, workshop=1)   # extra job slots per level above 1
 
 # ---- Cozy level ------------------------------------------------------------------
 # Comfort points from homes, gathering places and decorations (x building level), plus 2 + 2 per settlement
@@ -111,12 +145,14 @@ COZY_LEVELS = (
 )
 
 # ---- People ------------------------------------------------------------------
-JOBS = ("woodcutter", "builder", "mason", "miner", "farmer", "hunter", "scout", "baker", "innkeeper", "merchant", "scholar",
-        "smith", "guard", "archer", "healer")
+JOBS = ("woodcutter", "builder", "mason", "miner", "farmer", "hunter", "scout", "sawyer", "shepherd", "brickmaker", "weaver",
+        "brewer", "toolmaker", "baker", "innkeeper", "merchant", "scholar", "smith", "guard", "archer", "healer")
 JOB_COLORS = dict(idle=(220, 220, 200), woodcutter=(90, 170, 70), mason=(150, 150, 170), miner=(120, 95, 75),
                   farmer=(230, 200, 80), guard=(70, 120, 220), builder=(225, 130, 55),
                   hunter=(120, 150, 60), scout=(215, 165, 95), baker=(235, 215, 170), innkeeper=(170, 90, 60),
-                  merchant=(200, 160, 60), scholar=(140, 110, 170), smith=(120, 110, 120), archer=(60, 160, 170), healer=(235, 235, 245))
+                  merchant=(200, 160, 60), scholar=(140, 110, 170), smith=(120, 110, 120), archer=(60, 160, 170), healer=(235, 235, 245),
+                  sawyer=(190, 140, 80), shepherd=(230, 230, 210), brickmaker=(190, 90, 60), weaver=(190, 150, 210),
+                  brewer=(170, 120, 40), toolmaker=(140, 140, 150))
 JOB_RESOURCE = dict(woodcutter="wood", mason="stone", farmer="food")
 GATHER_TIME = dict(wood=0.7, stone=0.9, food=0.6, clay=0.8, iron=1.1, herbs=0.7, gold=1.4)   # seconds per unit
 CARRY = 5
@@ -142,7 +178,9 @@ BUILD_REACH = 14           # how close (to the edge) a builder must stand to wor
 
 # Jobs that need a building: slots per building (the job's cap is the sum)
 JOB_SLOTS = dict(hunter=("lodge", 2), miner=("mine", 3), scout=("scoutcamp", 2), baker=("bakery", 2), innkeeper=("tavern", 1),
-                 merchant=("market", 1), scholar=("school", 2), smith=("forge", 2), archer=("range", 3), healer=("chapel", 2))
+                 merchant=("market", 1), scholar=("school", 2), smith=("forge", 2), archer=("range", 3), healer=("chapel", 2),
+                 sawyer=("sawmill", 2), shepherd=("pasture", 2), brickmaker=("brickworks", 2), weaver=("weavery", 2),
+                 brewer=("brewery", 2), toolmaker=("workshop", 2))
 HUNT_TIME = 3.0            # seconds spent hunting out past the border
 HUNT_FOOD = 4              # food per trip
 SMITH_BONUS = 0.15         # damage bonus per working smith
@@ -157,7 +195,8 @@ MERCHANT_MAX = 3
 MERCHANT_GOLD = 2          # ...and gold each dawn per merchant
 
 # Everyday life: sleep at home at night, short breaks by day at the tavern, well, market or garden
-SLEEPERS = ("idle", "woodcutter", "mason", "farmer", "hunter", "scout", "baker", "merchant", "scholar", "smith")
+SLEEPERS = ("idle", "woodcutter", "mason", "miner", "farmer", "hunter", "scout", "baker", "merchant", "scholar", "smith",
+            "sawyer", "shepherd", "brickmaker", "weaver", "brewer", "toolmaker")
 BREAK_EVERY = (50, 110)    # seconds of work between breaks
 BREAK_LEN = 6.0            # seconds spent on a break
 BREAK_CHEER = 6            # mood from a break (more at a staffed tavern), fading over time
@@ -196,7 +235,8 @@ HERB_HEAL = 1.5            # healers heal this much faster while there are herbs
 # job skill: settlers get better at a job by doing it, up to level 10, then earn prestige stars
 JOB_NAMES = dict(idle="Idle", woodcutter="Woodcutter", builder="Builder", mason="Mason", miner="Miner", farmer="Farmer",
                  guard="Guard", hunter="Hunter", smith="Smith", archer="Archer", healer="Healer", scout="Scout", baker="Baker",
-                 innkeeper="Innkeeper", merchant="Merchant", scholar="Scholar")
+                 innkeeper="Innkeeper", merchant="Merchant", scholar="Scholar", sawyer="Sawyer", shepherd="Shepherd",
+                 brickmaker="Brickmaker", weaver="Weaver", brewer="Brewer", toolmaker="Toolmaker")
 SKILL_MAX = 10             # mastery level
 SKILL_XP = 25.0            # seconds of work from level 1 to 2; level L to L+1 takes SKILL_XP * L
 SKILL_PER_LEVEL = 0.04     # work speed (or strength) per level above 1: level 10 is +36%
@@ -281,7 +321,8 @@ STEWARD_BUILD_EVERY = 5.0  # seconds between building reviews
 # a square of civic buildings sits just north and south of the hall, and towers ring the border evenly.
 PLAN_ZONE = dict(hut="homes", garden="homes", well="homes", farm="fields", storehouse="crafts", mine="crafts", bakery="crafts", school="square", lodge="crafts",
                  scoutcamp="crafts", forge="crafts", range="crafts", barracks="crafts", tavern="square",
-                 market="square", chapel="square", statue="square", tower="ring")
+                 market="square", chapel="square", statue="square", tower="ring",
+                 sawmill="crafts", pasture="fields", brickworks="crafts", weavery="crafts", brewery="crafts", workshop="crafts")
 STREET_HALF = 22           # half the width of the main streets
 PLAN_HALL = (90, 75)       # room kept around the hall (its biggest size, half width and height)
 HOME_ROWS = (48, 92, 172, 216, 296, 340)   # house rows either side of the street: pairs back to back, lanes between
@@ -299,8 +340,9 @@ LEADER_HOME_COOLDOWN = 20  # seconds between uses of "return to the hall" (X)
 # ---- Trade with neighbouring communities (camelot/trade.py) ----
 # Crowns are the shared currency of the realm: every community takes them. Sell goods for crowns,
 # buy goods with crowns. Caravans visit by day; a finished Market lets you trade any time.
-TRADE_GOODS = ("wood", "stone", "food", "gold", "clay", "iron", "herbs")
-BASE_PRICE = dict(wood=1.0, stone=1.6, food=1.2, gold=5.0, clay=1.4, iron=3.0, herbs=2.0)   # crowns per unit, before demand
+TRADE_GOODS = ("wood", "stone", "food", "gold", "clay", "iron", "herbs", "planks", "bricks", "tools", "wool", "cloth", "ale")
+BASE_PRICE = dict(wood=1.0, stone=1.6, food=1.2, gold=5.0, clay=1.4, iron=3.0, herbs=2.0,
+                  planks=2.6, bricks=3.4, tools=9.0, wool=2.2, cloth=7.0, ale=3.6)   # crowns per unit, before demand
 BUY_MARKUP = 1.3           # buying costs this much more than selling earns
 TRADE_LOT = 10             # units per trade
 SATURATION = 0.05          # each lot sold lowers that town's demand by this share (buying raises it)

@@ -96,6 +96,7 @@ class Steward:
         give("baker", w.job_cap("baker") if pop >= 8 else 0)
         give("merchant", w.job_cap("merchant") if pop >= 12 else 0)
         give("scholar", w.job_cap("scholar") if pop >= 14 and w.tech.current else 0)
+        self.plan_crafters(give)
         # builders: one per ~25s of waiting work, at least one when anything waits
         work = self.site_work()
         give("builder", 0 if work <= 0 else min(max(1, pop // 4), 1 + int(work // 25)))
@@ -103,7 +104,7 @@ class Steward:
             give("builder", 1)    # one on standby: repairs and wood
         # food: more hands when stores are low, fewer when they're full
         days = self.food_days()
-        food_share = 0.45 if days < 1 else (0.33 if days < 3 else (0.22 if days < 6 else 0.12))
+        food_share = 0.45 if days < 1 else (0.33 if days < 3 else (0.22 if days < 6 else (0.12 if days < 10 else 0.06)))
         food = math.ceil(pop * food_share)
         give("farmer", min(food, w.slots("farm") * w.count("farm")))
         give("hunter", food - q["farmer"])
@@ -120,6 +121,24 @@ class Steward:
         give("mason", masons)
         give("woodcutter", left)
         w.quota.update(q)
+
+    def plan_crafters(self, give):
+        """Staff the workshops whose goods the colony needs and whose inputs are in store."""
+        w = self.w
+        keep = self.keep()
+        for kind, rec in S.RECIPES.items():
+            job = rec["job"]
+            cap = w.job_cap(job)
+            if not cap:
+                continue
+            out = next(iter(rec["out"]))
+            if w.res[out] >= keep.get(out, 0) + 20:            # plenty in store (the rest is sold)
+                continue
+            spare = all(w.res[g] - (w.upkeep * S.FOOD_SPARE if g == "food" else keep.get(g, 0)) >= v * 3 for g, v in rec["inp"].items())
+            if spare:                                          # inputs to spare: full staff
+                give(job, cap)
+            elif w.res[out] < keep.get(out, 0) and w.can_craft(rec):
+                give(job, 1)                                   # short of the goods: one worker on what there is
 
     # ------------------------------------------------------------ building
     def wants(self):
@@ -164,6 +183,21 @@ class Steward:
         if w.tier >= 1 and w.pop >= 10 and n("outpost") < min(S.OUTPOST_MAX, 1 + w.tier // 2) and self.outpost_target():
             out.append(("outpost", "reach far-off riches"))
         out += self.outpost_wants()
+        # the economy: workshops for made goods
+        if w.tier >= 1:
+            if w.pop >= 8 and n("sawmill") < 1 + w.pop // 40:
+                out.append(("sawmill", "planks"))
+            if w.pop >= 10 and n("pasture") < 1:
+                out.append(("pasture", "wool"))
+            if w.pop >= 12 and n("brickworks") < 1:
+                out.append(("brickworks", "bricks"))
+        if w.tier >= 2:
+            if w.pop >= 14 and n("workshop") < 1:
+                out.append(("workshop", "tools for every trade"))
+            if w.pop >= 14 and n("weavery") < 1 and w.count("pasture"):
+                out.append(("weavery", "cloth"))
+            if w.pop >= 18 and n("brewery") < 1 and w.count("tavern"):
+                out.append(("brewery", "ale for the tavern"))
         if w.tier >= 3 and n("chapel") < 1:
             out.append(("chapel", "healers"))
         if n("farm") * 2 < w.pop // 3:
@@ -194,7 +228,9 @@ class Steward:
         """How much of each good to hold on to before selling the rest."""
         w = self.w
         need = dict(wood=150, stone=80, food=max(2, w.upkeep) * 4, gold=20,
-                    clay=40 if w.tier >= 1 else 0, iron=30 if w.tier >= 2 else 0, herbs=15 if w.count("chapel") else 0)
+                    clay=40 if w.tier >= 1 else 0, iron=30 if w.tier >= 2 else 0, herbs=15 if w.count("chapel") else 0,
+                    planks=30 if w.tier >= 1 else 0, bricks=20 if w.tier >= 2 else 0, tools=10 if w.tier >= 2 else 0,
+                    wool=10 if w.count("weavery") else 0, cloth=10 if w.tier >= 2 else 0, ale=10 if w.count("tavern") else 0)
         for k, v in (w.upgrade_cost() or {}).items():
             if k in need:
                 need[k] += v

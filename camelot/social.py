@@ -84,10 +84,10 @@ class Society:
         del self.log[:-60]
 
     # ------------------------------------------------------------ lifecycle
-    def on_join(self, s):
+    def on_join(self, s, kin=False):
         w = self.w
         kin_of = None
-        if w.settlers[:-1] and w.rng.random() < S.KIN_CHANCE:
+        if w.settlers[:-1] and (kin or w.rng.random() < S.KIN_CHANCE):
             kin_of = w.rng.choice(w.settlers[:-1])
         if kin_of is not None:
             family = kin_of.mind.family
@@ -104,6 +104,27 @@ class Society:
             s.mind.remember(w.time, f"came to join {kin_of.name}")
             self.note(f"{s.name} arrives, kin of {kin_of.name}")
         return kin_of
+
+    def on_birth(self, s, a, b, other=None):
+        """A baby of partners a and b: their family, a blend of their natures, close to its kin.
+        A royal baby has the consort as both a and b, and other names the ruler."""
+        w = self.w
+        s.mind = Mind(w.rng, a.mind.family)
+        for t in S.TRAITS:
+            v = (a.mind.traits[t] + b.mind.traits[t]) / 2 + w.rng.uniform(-0.2, 0.2)
+            s.mind.traits[t] = round(max(0.0, min(1.0, v)), 2)
+        fams = {a.mind.family, b.mind.family}
+        for o in w.settlers:
+            if o is not s and o.mind.family in fams:
+                bd = self.bond(s, o, kin=True)
+                bd.affinity = 70.0 if o in (a, b) else 55.0
+                bd.relabel()
+        bname = other or b.name
+        s.mind.remember(w.time, f"born to {a.name} and {bname}")
+        for p, q in (((a, bname),) if other else ((a, b.name), (b, a.name))):
+            p.mind.remember(w.time, f"had a baby, {s.name}, with {q}")
+            p.mind.grief = max(0.0, p.mind.grief - 20)
+        self.note(f"{s.name} born to {a.name} and {bname}")
 
     def bond(self, a, b, kin=False):
         """The shared Bond between two settlers, created if needed."""
@@ -151,14 +172,24 @@ class Society:
     def compute_mood(self, s):
         w, m = self.w, s.mind
         mood = 50.0
-        mood += 10 if w.res["food"] >= S.FOOD_PER_SETTLER * w.pop else -15
-        mood += -10 if w.pop > w.housing else 0
+        mood += 10 if w.res["food"] >= w.upkeep else -15
+        mood += w.cozy_spec["mood"]
+        if s.home is not None and w.crowded(s.home):
+            mood -= S.CROWD_MOOD
         mood += 10 if s.job == m.likes else (-10 if s.job == m.dislikes else 0)
         nf = sum(1 for b in m.bonds.values() if b.affinity >= S.FRIEND_AT)
         nr = sum(1 for b in m.bonds.values() if b.affinity <= S.RIVAL_AT)
         mood += min(20, 5 * nf) - 5 * nr
         mood += 10 if any(b.partner for b in m.bonds.values()) else 0
+        if s.royal:
+            mood += S.ROYAL_MOOD
+        if w.palace is not None and w.royals():
+            mood += S.PALACE_MOOD
         mood -= m.grief * 0.5
+        mood += s.cheer
+        mood += w.hb.get(("town", "mood"), 0)
+        if w.has("festivals"):
+            mood += 8
         if w.phase == "night" and w.raid_info:
             mood -= 10 * (1 - m.traits["bravery"])
         return max(0.0, min(100.0, mood))
@@ -172,7 +203,7 @@ class Society:
         if self.t > 0:
             return
         self.t = S.SOCIAL_TICK
-        people = [s for s in w.settlers if not s.hidden]
+        people = [s for s in w.settlers if not s.indoors]
         for i, a in enumerate(people):
             for b in people[i + 1:]:
                 if abs(a.x - b.x) > S.SOCIAL_RANGE or abs(a.y - b.y) > S.SOCIAL_RANGE:
@@ -183,6 +214,12 @@ class Society:
         for s in w.settlers:
             s.mind.mood = self.compute_mood(s)
 
+    def courting(self, a, b):
+        """Single grown-ups close in age take a shine to each other faster."""
+        if a.child or b.child or a.age >= S.FERTILE_AGE or b.age >= S.FERTILE_AGE or abs(a.age - b.age) > 12:
+            return False
+        return not any(x.partner for x in a.mind.bonds.values()) and not any(x.partner for x in b.mind.bonds.values())
+
     def interact(self, a, b):
         w = self.w
         bd = self.bond(a, b)
@@ -191,10 +228,13 @@ class Society:
         delta = 3.0 * self.compatibility(a, b) + w.rng.uniform(-1.5, 1.5)
         if bd.kin:
             delta += 0.5
+        elif self.courting(a, b):
+            delta += S.COURTING
         if w.rng.random() < 0.04 * (a.mind.traits["temper"] + b.mind.traits["temper"]):
             delta -= 8.0                           # a quarrel
         bd.affinity = max(-100.0, min(100.0, bd.affinity + delta))
-        if (bd.affinity >= S.PARTNER_AT and not bd.kin and not bd.partner
+        if (bd.affinity >= S.PARTNER_AT and not bd.kin and not bd.partner and not a.child and not b.child
+                and a.royal not in ("consort", "dowager") and b.royal not in ("consort", "dowager")
                 and not any(x.partner for x in a.mind.bonds.values())
                 and not any(x.partner for x in b.mind.bonds.values())):
             bd.partner = True

@@ -247,6 +247,7 @@ class World:
         self.quota.update(woodcutter=1, builder=1)
         self.builders = Builder(self)
         self.society = Society(self)
+        self.alert = None             # set when something needs the player's eye (the UI drops the speed to x1)
         self.folk = {}                # settler id -> record kept for the family tree, also after they leave or die
         self.steward = Steward(self)
         self.trade = Trade(self)
@@ -278,7 +279,7 @@ class World:
         self.cozy = None
         self.cozy_t = 0.0
         self.update_cozy()
-        self.say("You arrive with nothing. Gather wood with SPACE near trees.", "info")
+        self.say("You arrive with nothing. Stand next to trees to gather wood.", "info")
 
     # ------------------------------------------------------------ world gen
     def _gen_nodes(self):
@@ -2031,7 +2032,9 @@ class World:
         if self.phase == "day" and self.phase_t >= S.DAY_LEN:
             self.phase, self.phase_t = "night", 0.0
             self.night += 1
-            if not self.rivals.nightfall():
+            if self.rivals.nightfall():
+                self.alert = "A warband is coming!"     # the game slows down to x1 for it
+            else:
                 self.say("Night falls. All is quiet.", "info")
         elif self.phase == "night":
             if self.spawn_queue:

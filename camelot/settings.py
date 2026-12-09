@@ -192,7 +192,7 @@ TAX_PER_SETTLER = 1        # gold each dawn
 # Construction: placed buildings start as sites that builders (and the leader) work on.
 # Each building's "build" value is seconds of work for one builder.
 BUILDER_RATE = 1.0         # work-seconds per second per builder
-LEADER_BUILD_RATE = 1.5    # the leader builds a bit faster (hold SPACE next to a site)
+LEADER_BUILD_RATE = 1.5    # the leader builds a bit faster (stand still next to a site)
 SITE_START_HP = 0.2        # a fresh site has this fraction of its finished hp
 REPAIR_RATE = 10           # hp per second a builder restores when no sites are waiting
 BUILD_REACH = 14           # how close (to the edge) a builder must stand to work

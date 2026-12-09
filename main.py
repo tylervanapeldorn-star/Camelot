@@ -221,7 +221,7 @@ class Game:
             elif ev.key == pygame.K_k:
                 self.teching = not self.teching
                 self.trading = False
-            elif self.teching and ev.key not in (pygame.K_p, pygame.K_h):
+            elif self.teching and ev.key not in (pygame.K_p, pygame.K_SPACE, pygame.K_h):
                 return
             elif ev.key == pygame.K_t:
                 if w.trade.partners():
@@ -232,7 +232,7 @@ class Game:
                     self.flash("No one to trade with: wait for a caravan or build a Market")
             elif ev.key == pygame.K_x:
                 self.flash(w.leader_home() or "You return to the hall")
-            elif ev.key == pygame.K_p:
+            elif ev.key in (pygame.K_p, pygame.K_SPACE):
                 self.paused = not self.paused
             elif ev.key == pygame.K_TAB:
                 self.speed_i = (self.speed_i + 1) % len(SPEEDS)
@@ -326,7 +326,7 @@ class Game:
         keys = pygame.key.get_pressed()
         mv = (keys[pygame.K_d] - keys[pygame.K_a] + keys[pygame.K_RIGHT] - keys[pygame.K_LEFT],
               keys[pygame.K_s] - keys[pygame.K_w] + keys[pygame.K_DOWN] - keys[pygame.K_UP])
-        act = keys[pygame.K_SPACE]
+        act = not (mv[0] or mv[1])          # standing still next to a tree, rock, berry bush or site: work it
         if self.painting and self.sel:
             mx, my = self.mouse_pos()
             if self.in_view(mx, my) and pygame.mouse.get_pressed()[0]:
@@ -335,6 +335,11 @@ class Game:
         if not self.paused and not self.help and not self.teching:
             for _ in range(SPEEDS[self.speed_i]):
                 self.w.update(dt, mv, act)
+            if self.w.alert:
+                if self.speed_i > 0:
+                    self.speed_i = 0
+                    self.flash(self.w.alert + " Speed set to x1")
+                self.w.alert = None
         who = self.person if (self.follow and self.person) else self.w.leader
         lx, ly = who.x, who.y
         vw, vh = self.view_size
@@ -772,7 +777,7 @@ class Game:
         self.button((PANEL_X - 254, 6, 22, 22), "-", lambda: self.set_zoom(self.zoom / 1.25), True, "Zoom out (- or mouse wheel)")
         self.button((PANEL_X - 229, 6, 22, 22), "+", lambda: self.set_zoom(self.zoom * 1.25), True, "Zoom in (+ or mouse wheel)")
         self.button((PANEL_X + 6, 5, 38, 24), "II", lambda: setattr(self, "paused", not self.paused), True,
-                    "Pause (P)", selected=self.paused, font=self.fs)
+                    "Pause (SPACE or P)", selected=self.paused, font=self.fs)
         for i, sp in enumerate(SPEEDS):
             self.button((PANEL_X + 48 + i * 44, 5, 40, 24), f"x{sp}", lambda i=i: self.set_speed(i), True,
                         "Game speed (TAB cycles)", selected=(self.speed_i == i and not self.paused), font=self.fs)
@@ -946,6 +951,12 @@ class Game:
             self.draw_camp_card()
         if self.msg[1] > 0:
             self.text(self.msg[0], (PANEL_X // 2, S.TOP_BAR + 40), self.fb, COL["gold"], center=True)
+        if self.paused and not self.help and not self.teching:
+            vw = PANEL_X
+            band = pygame.Surface((vw, 44), pygame.SRCALPHA)
+            band.fill((0, 0, 0, 140))
+            self.screen.blit(band, (0, S.TOP_BAR + 70))
+            self.text("PAUSED  (SPACE to resume)", (vw // 2, S.TOP_BAR + 92), self.fb, COL["gold"], center=True)
         if getattr(self, "build_open", False) and not self.teching:
             self.draw_build_menu()
         if self.trading:
@@ -967,13 +978,14 @@ class Game:
                 "You begin with nothing. Gather, attract settlers, grow from camp to castle.",
                 "Rival camps grow out in the wilds and send warbands every few nights. Click one to send your fighters to burn it.", "",
                 "WASD / arrows  move your leader (auto-attacks nearby foes)",
-                "SPACE (hold)   gather from nearby trees, rocks, berries",
+                "Stand still    next to trees, rocks or berries to gather (or at a site to build it)",
+                "SPACE          pause and resume (P too). The game drops to x1 when a warband is coming",
                 "Build (bottom left) or hotkeys 1-9, 0, L, B, F, O, I, Q, Z, V, N, M, C  pick a building, click the map to place it",
                 "Click a building, then Y to upgrade it (3 levels). Gardens, wells and statues make it cozier",
                 "Outpost (Z)    claims land away from the hall: build inside its ring, drop off goods, it shoots raiders",
                 "Click a person  see their job, skill, mood, personality, family and friends (Follow keeps the camera on them)",
                 "Skill   people get better at a job by doing it (levels 1-10). Masters then earn prestige stars. Hover someone to see",
-                "Builders       construct sites and repair damage. Hold SPACE at a site to build it yourself",
+                "Builders       construct sites and repair damage. Stand at a site to build it yourself",
                 "Walls          drag with the mouse to paint a line",
                 "Economy (E)    sawmills, pastures, brickworks, weaveries, breweries and workshops turn raw goods into planks, bricks, wool, cloth, ale and tools",
                 "Arms    a Fletcher, Weaponsmith and Armorsmith make bows, weapons and armor; guards and archers take them from the stores",
@@ -985,7 +997,7 @@ class Game:
                 "Mouse wheel or +/-  zoom     TAB or the x1-x8 buttons  game speed",
                 "J / G  auto jobs / auto build     T  trade for crowns (caravan or Market)",
                 "K              tech tree: research better tools, farming, weapons and laws",
-                "X              return to the hall if you get boxed in   U upgrade   P pause   H help", "",
+                "X              return to the hall if you get boxed in   U upgrade   SPACE pause   H help", "",
                 "Each family shares one house (hut or hall). Too many in one house lowers cozy. Settlers eat 2 food a dawn.",
                 "Reach Castle and survive until dawn to win.  Lose the hall and it's over.", "",
                 "Press any key to begin"])

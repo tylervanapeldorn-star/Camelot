@@ -386,16 +386,17 @@ CAMP_BUILDINGS = {
     "tent":      dict(name="Tent",       size=(26, 22), cost=dict(wood=10),            work=8,  folk=2),
     "hut":       dict(name="Hut",        size=(32, 26), cost=dict(wood=24, stone=6),   work=14, folk=3),
     "longhouse": dict(name="Longhouse",  size=(48, 30), cost=dict(wood=45, stone=20),  work=24, folk=5),
-    "pen":       dict(name="Pen",        size=(40, 30), cost=dict(wood=14),            work=10, food=0.2),
+    "pen":       dict(name="Pen",        size=(40, 30), cost=dict(wood=14),            work=10, food=0.12),   # food: per second of daylight
+    "field":     dict(name="Field",      size=(44, 32), cost=dict(wood=12),            work=10, food=0.1),
     "tower":     dict(name="Watchtower", size=(20, 20), cost=dict(wood=30, stone=12),  work=16),
     "forge":     dict(name="War forge",  size=(32, 26), cost=dict(wood=20, stone=25),  work=18),
     "palisade":  dict(name="Palisade",   size=(0, 0),   cost=dict(wood=70),            work=40),
 }
 CAMP_PLAN = [   # per level: what it builds before it can grow, then the bigger great tent's cost and work
-    dict(build=["tent", "tent", "pen", "tent"],          up=dict(wood=40, stone=10),  work=25),
-    dict(build=["hut", "tower", "hut", "tent"],          up=dict(wood=60, stone=30),  work=35),
-    dict(build=["palisade", "forge", "tower", "hut"],    up=dict(wood=90, stone=60),  work=45),
-    dict(build=["longhouse", "tower", "hut", "pen"],     up=dict(wood=120, stone=90), work=55),
+    dict(build=["tent", "tent", "pen", "tent"],          up=dict(wood=40, stone=10, food=30),   work=25),
+    dict(build=["hut", "field", "tower", "hut", "tent"], up=dict(wood=60, stone=30, food=60),   work=35),
+    dict(build=["palisade", "forge", "tower", "hut"],    up=dict(wood=90, stone=60, food=90),   work=45),
+    dict(build=["longhouse", "field", "tower", "hut", "pen"], up=dict(wood=120, stone=90, food=120), work=55),
     dict(build=["longhouse", "tower", "hut"],            up=None,                     work=0),
 ]
 CAMP_WILDS = dict(tree=40, rock=14, berry=8)   # resource nodes scattered round a new camp
@@ -422,8 +423,16 @@ CAMP_MOODS = {
 CAMP_HAMLETS = (0, 1, 2, 2, 3)   # hamlets a band wants at each level (plus its temper's)
 HAMLET = dict(hp=700, garrison=2, radius=110, radius_per=10, radius_max=170, cost=dict(wood=50, stone=10), work=30,
               dist=(330, 700), min_nodes=4, cooldown=150)
-HAMLET_PLAN = ["tent", "pen", "tent", "hut", "tower", "hut", "pen"]   # a hamlet builds 2 + its band's level of these
+HAMLET_PLAN = ["tent", "field", "pen", "tent", "hut", "tower", "hut", "field"]   # a hamlet builds 2 + its band's level of these
 HAMLET_THIN = 14                # a band whose land holds fewer nodes than this feels its woods are worked out
+# Rival camps have to survive: everyone eats at dawn, hunger makes them weak and desperate
+CAMP_EAT = 2               # food each worker and defender eats at dawn
+CAMP_STARVE = 0.5          # share of the hungry mouths who starve or run off
+CAMP_HUNGRY_GROWTH = 0.25  # strength grows this much slower while hungry
+CAMP_GUARD_FOOD = 5        # food it costs to raise a defender
+CAMP_HUNT_T = 7.0          # seconds a camp hunter spends out in the wilds...
+CAMP_HUNT_FOOD = 4         # ...for this much food
+RAID_STEAL = dict(food=8, wood=6, gold=4)   # what a raider grabs from your stores before running home
 CAMP_LOOT = dict(gold=40, food=25, wood=40, iron=4)   # per camp level + 1, when you burn the tent
 DEFENSE_SHARE_WAR = 0.45   # steward's fighter share while at war with a camp
 WAR_MARGIN = 1.8           # steward attacks when its fighters reach this many times a camp's defence

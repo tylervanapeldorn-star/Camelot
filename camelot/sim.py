@@ -253,6 +253,7 @@ class World:
         self.builders = Builder(self)
         self.society = Society(self)
         self._alarm = 130
+        self.stolen = {}              # what raiders carried off tonight (told at dawn)
         self.alert = None             # set when something needs the player's eye (the UI drops the speed to x1)
         self.folk = {}                # settler id -> record kept for the family tree, also after they leave or die
         self.steward = Steward(self)
@@ -1676,10 +1677,29 @@ class World:
         if e.hp <= 0:
             self.stats["kills"] += 1
             self.rivals.on_kill(e)
+            if getattr(e, "loot", None):            # stolen goods dropped: back to the stores
+                for k, v in e.loot.items():
+                    self.res[k] += v
+                    self.stolen[k] = max(0, self.stolen.get(k, 0) - v)
+                self.fx("text", x=e.x, y=e.y - 22, text="recovered", color=(150, 230, 150), ttl=0.9)
+                e.loot = None
             loot = {"looter": 1, "rebel": 1, "raider": 2, "soldier": 3, "knight": 5}.get(e.kind, 1)
             if self.rng.random() < 0.5:
                 self.res["gold"] += loot
                 self.fx("text", x=e.x, y=e.y - 10, text=f"+{loot} gold", color=(240, 210, 80), ttl=0.9)
+
+    def steal(self, e):
+        """A raider at your stores grabs what it can carry and runs for home."""
+        got = {k: min(v, int(self.res[k])) for k, v in S.RAID_STEAL.items()}
+        got = {k: v for k, v in got.items() if v > 0}
+        if not got:
+            return False
+        for k, v in got.items():
+            self.res[k] -= v
+            self.stolen[k] = self.stolen.get(k, 0) + v
+        e.loot, e.role, e.target = got, "loot", None
+        self.fx("text", x=e.x, y=e.y - 16, text="-" + " ".join(f"{v} {k}" for k, v in got.items()), color=(240, 120, 100), ttl=1.0)
+        return True
 
     def damage_friendly(self, t, dmg):
         t.hp -= dmg
@@ -1691,6 +1711,9 @@ class World:
         spec = S.ENEMIES[e.kind]
         if e.role == "folk":
             self.rivals.update_folk(e, dt)
+            return
+        if e.role == "loot":
+            self.rivals.bring_loot(e, dt)
             return
         if e.role == "guard":
             if not e.camp.alive:
@@ -1712,6 +1735,9 @@ class World:
         else:
             d = dist(e.x, e.y, t.x, t.y) - e.radius - 6
         if d <= 6:
+            if e.role == "raid" and isinstance(t, Building) and t.kind in ("hall", "storehouse", "farm", "bakery", "market") \
+                    and self.steal(e):
+                return
             if e.cooldown <= 0:
                 e.cooldown = spec["cooldown"]
                 self.damage_friendly(t, e.damage)
@@ -2021,6 +2047,10 @@ class World:
             self.add_find()
         self.wear_goods()
         self.made_last, self.used_last = self.made, self.used   # yesterday's figures, for the economy panel
+        took = {k: v for k, v in self.stolen.items() if v > 0}
+        if took:
+            self.say("Raiders carried off " + ", ".join(f"{v} {k}" for k, v in took.items()) + " in the night.", "bad")
+        self.stolen = {}
         self.made, self.used = {}, {}
         eaten = self.upkeep
         bank = 2 if self.has("banking") else 1

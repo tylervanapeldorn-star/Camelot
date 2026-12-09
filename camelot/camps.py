@@ -64,6 +64,8 @@ class Camp:
         self.built = True                 # a war post starts as a site
         self.progress, self.work = 0.0, float(S.CAMP_POST_WORK)
         self.spots = 0                    # next lot on the camp's plan
+        self.hungry = 0                   # dawns in a row the band went short of food
+        self.starved = 0                  # how many it has lost to hunger
 
     @property
     def is_post(self):
@@ -153,6 +155,14 @@ class Rivals:
     def folk_of(self, c):
         return [e for e in self.w.enemies if e.camp is c and e.role == "folk" and e.alive]
 
+    def mouths(self, c):
+        """Everyone a band has to feed: its workers and the defenders of the camp, its hamlets and posts."""
+        return [e for e in self.w.enemies if e.alive and e.role in ("folk", "guard") and e.camp is not None
+                and e.camp.owner is c]
+
+    def food_days(self, c):
+        return c.stock["food"] / max(1, len(self.mouths(c)) * S.CAMP_EAT)
+
     def held_by(self, x, y, pad=0):
         for c in self.camps:
             if c.alive and dist(x, y, c.x, c.y) < c.radius + pad:
@@ -196,6 +206,8 @@ class Rivals:
             return f"Building a {S.CAMP_BUILDINGS[site.kind]['name'].lower()} ({int(100 * site.frac)}%)"
         if c.is_hamlet:
             return f"Farming and gathering for {c.owner.name}"
+        if not c.is_post and c.hungry:
+            return f"Hungry: hunting and foraging ({c.hungry} day{'s' if c.hungry > 1 else ''} short of food)"
         if c.is_post:
             return "Holding the land toward you"
         new = next((h for h in c.hamlets() if not h.built), None)
@@ -494,7 +506,7 @@ class Rivals:
     # ------------------------------------------------------------ the camp's folk
     def needs(self, c):
         """The resource the camp is shortest of for what it wants next."""
-        want = dict(wood=20, stone=0, food=S.CAMP_FOLK_FOOD * 2)
+        want = dict(wood=20, stone=0, food=S.CAMP_FOLK_FOOD * 2 + 2 * S.CAMP_EAT * len(self.mouths(c)))
         nxt = self.next_build(c)
         if nxt:
             for k, v in S.CAMP_BUILDINGS[nxt]["cost"].items():
@@ -514,21 +526,29 @@ class Rivals:
         if short[k] > 0:
             return k
         m = S.CAMP_MOODS[c.mood]["stock"]
-        spare = [r for r in ("wood", "stone", "food") if c.stock[r] < S.CAMP_STOCK_CAP[r] * m]
+        caps = dict(S.CAMP_STOCK_CAP, food=max(S.CAMP_STOCK_CAP["food"], 4 * S.CAMP_EAT * len(self.mouths(c))))
+        spare = [r for r in ("wood", "stone", "food") if c.stock[r] < caps[r] * m]
         if not spare:
             return None                      # stores are full: rest
-        return min(spare, key=lambda r: c.stock[r] / S.CAMP_STOCK_CAP[r])   # stock up for later
+        return min(spare, key=lambda r: c.stock[r] / caps[r])   # stock up for later
 
     def jobs(self, c):
         """Builders first (two to a site), everyone else gathers."""
         sites = c.sites() + [p for p in c.posts if p.alive and not p.built] + [b for h in c.hamlets(built=True) for b in h.sites()]
         if c.upgrading:
             sites.insert(0, c)
-        for i, e in enumerate(self.folk_of(c)):
+        folk = self.folk_of(c)
+        days = self.food_days(c)
+        hunters = 0 if days >= 4 else max(1, len(folk) // (2 if days < 1.5 else 4))   # hungry camps send more out hunting
+        for i, e in enumerate(folk):
             if i < 2 * len(sites):
                 site = sites[i // 2]
                 if e.task is not site:
                     e.task, e.target = site, None
+            elif hunters > 0:
+                hunters -= 1
+                if e.task != "hunt":
+                    e.task, e.phase, e.timer = "hunt", None, 0.0
             else:
                 e.task = None
 
@@ -548,6 +568,9 @@ class Rivals:
             self.walk(e, *home, dt)
             return
         t = e.task
+        if t == "hunt":
+            self.hunt(e, c, home, dt)
+            return
         if t is not None:                     # building
             if t is c:                          # the bigger great tent
                 spot = home
@@ -616,6 +639,24 @@ class Rivals:
                 if e.carry >= S.CAMP_CARRY:
                     e.want = None             # full: home with it
 
+    def hunt(self, e, c, home, dt):
+        """A trip out past the camp's land after game, then home with the meat."""
+        w = self.w
+        ph = getattr(e, "phase", None)
+        if ph is None:
+            a = w.rng.random() * math.tau
+            r = c.radius + w.rng.uniform(90, 240)
+            e.wander = (max(40, min(S.WORLD_W - 40, c.x + math.cos(a) * r)), max(40, min(S.WORLD_H - 40, c.y + math.sin(a) * r)))
+            e.phase, e.timer = "out", 0.0
+        elif ph == "out":
+            if self.walk(e, *e.wander, dt):
+                e.phase = "hunting"
+        elif ph == "hunting":
+            e.timer += dt
+            if e.timer >= S.CAMP_HUNT_T:
+                e.carry, e.carry_res, e.want = S.CAMP_HUNT_FOOD, "food", None
+                e.phase = None                # the carry takes it home; the next trip starts after
+
     def find_node(self, c, e, res):
         best, bd = None, 1e9
         homes = [(h, h.radius + S.CAMP_FOLK_REACH * (1 + 0.5 * c.level if h is c else 1)) for h in c.homes()]
@@ -626,6 +667,21 @@ class Rivals:
                 if d < bd:
                     best, bd = o, d
         return best
+
+    def bring_loot(self, e, dt):
+        """A raider running home with what it grabbed from your stores."""
+        c = e.camp.owner if e.camp is not None and e.camp.alive else None
+        if c is None or not c.alive:
+            c = min(self.bands(), key=lambda b: dist(e.x, e.y, b.x, b.y), default=None)
+        if c is None:
+            e.hp = 0
+            return
+        if self.walk(e, c.x, c.y, dt, 0.9) or dist(e.x, e.y, c.x, c.y) < S.CAMP_CORE + 10:
+            for k, v in e.loot.items():
+                c.stock[k] = c.stock.get(k, 0) + v
+            e.loot = None
+            if e in self.w.enemies:
+                self.w.enemies.remove(e)      # back home, it rests (it doesn't join the garrison)
 
     def on_kill(self, e):
         c = getattr(e, "camp", None)
@@ -742,7 +798,7 @@ class Rivals:
             return False
         attacked = False
         for c in sorted(self.bands(), key=lambda b: (b.nights, -b.level)):
-            c.nights -= 1
+            c.nights -= 1 + (1 if c.hungry and c.nights > 1 else 0)   # hunger drives them out sooner
             if c.nights > 0:
                 continue
             if attacked:
@@ -754,8 +810,31 @@ class Rivals:
                            + (1 if w.rng.random() < 0.25 else 0))
         return attacked
 
+    def eat(self, c):
+        """Dawn: everyone in the band eats; if the stores run dry, some starve or run off."""
+        w = self.w
+        mouths = self.mouths(c)
+        need = len(mouths) * S.CAMP_EAT
+        if c.stock["food"] >= need:
+            c.stock["food"] -= need
+            c.hungry = 0
+            return
+        short = need - c.stock["food"]
+        c.stock["food"] = 0
+        c.hungry += 1
+        lose = min(len(mouths), max(1, math.ceil(short / S.CAMP_EAT * S.CAMP_STARVE)))
+        w.rng.shuffle(mouths)
+        for e in mouths[:lose]:
+            if e in w.enemies:
+                w.enemies.remove(e)
+        c.strength = max(0.0, c.strength - lose * 1.5)
+        c.starved = getattr(c, "starved", 0) + lose
+        w.say(f"Hunger in the camp of {c.name}: {lose} starved or ran off.", "info")
+
     def dawn(self):
         w = self.w
+        for c in self.bands():
+            self.eat(c)
         if self.founded < S.CAMP_COUNT and w.day >= S.CAMP_SECOND_DAY:
             c = self.found()
             c.nights = 2
@@ -843,11 +922,11 @@ class Rivals:
                 continue
             if not c.is_post:
                 land = sum(1 for n in w.nodes if n.alive and any(dist(n.x, n.y, h.x, h.y) < h.radius for h in c.homes()))
-                c.strength += dt * S.CAMP_GROWTH * (1 + min(S.CAMP_LAND_MAX, S.CAMP_LAND * land))
+                c.strength += dt * S.CAMP_GROWTH * (1 + min(S.CAMP_LAND_MAX, S.CAMP_LAND * land)) * (S.CAMP_HUNGRY_GROWTH if c.hungry else 1.0)
                 c.hp = min(c.max_hp, c.hp + dt * 2.0)      # they mend their tent
                 for b in (b for h in c.homes() for b in h.buildings):
                     food = S.CAMP_BUILDINGS[b.kind].get("food")
-                    if food and b.built:
+                    if food and b.built and w.phase == "day":     # fields and pens only yield by day
                         c.stock["food"] += food * dt
                 c.plan_t -= dt
                 if c.plan_t <= 0:
@@ -865,8 +944,9 @@ class Rivals:
                 continue
             if len(self.guards_of(c)) < c.garrison_cap:
                 c.garrison_t -= dt
-                if c.garrison_t <= 0:
+                if c.garrison_t <= 0 and c.owner.stock["food"] >= S.CAMP_GUARD_FOOD:   # a defender has to be fed
                     c.garrison_t = S.CAMP_GARRISON_T * (1.5 if c.is_post else 1.0) * (0.4 if c.hp < c.max_hp - 1 else 1.0)
+                    c.owner.stock["food"] -= S.CAMP_GUARD_FOOD
                     self.spawn_guard(c)
             towers = c.towers
             if towers:

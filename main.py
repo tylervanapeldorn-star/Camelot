@@ -1046,6 +1046,11 @@ class Game:
             elif b.kind == "pen":
                 pygame.draw.rect(scr, (110, 140, 70), rr)
                 pygame.draw.rect(scr, (110, 80, 50), rr, 2)
+            elif b.kind == "field":
+                pygame.draw.rect(scr, (150, 130, 60), rr)
+                for k in range(1, 4):
+                    yy = rr.top + rr.height * k // 4
+                    pygame.draw.line(scr, (110, 90, 40), (rr.left + 2, yy), (rr.right - 2, yy), 1)
             else:
                 body = {"hut": (120, 90, 60), "longhouse": (100, 75, 50), "forge": (90, 85, 85)}[b.kind]
                 pygame.draw.rect(scr, body, rr)
@@ -1076,6 +1081,9 @@ class Game:
                  (f"Temper: {mood['name']}, {mood['desc']}", (230, 160, 130)),
                  (rv.doing(c), (220, 190, 150)),
                  ("Stores: " + ", ".join(f"{int(v)} {k}" for k, v in c.owner.stock.items()) + f"   Workers {len(rv.folk_of(c.owner))}/{c.owner.housing()}", COL["dim"]),
+                 (f"Mouths to feed {len(rv.mouths(c.owner))}, food for {rv.food_days(c.owner):.1f} days"
+                  + (f". HUNGRY ({c.owner.starved} lost to hunger)" if c.owner.hungry else (f", {c.owner.starved} lost to hunger" if c.owner.starved else "")),
+                  COL["bad"] if c.owner.hungry else COL["dim"]),
                  (f"Great tent {int(c.hp)}/{int(c.max_hp)}", COL["text"]),
                  (f"Defenders {len(rv.guards_of(c))}/{c.garrison_cap}   Towers {len(c.towers)}", COL["text"])]
         if not c.is_post:

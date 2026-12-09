@@ -14,7 +14,8 @@ Start with nothing, grow a camp into a castle, and defend it with the people who
 - Jobs panel (right): set how many woodcutters, builders, masons, farmers, hunters, smiths, guards, archers and healers you want. New settlers fill the gaps. Hover a job to see what it does.
 - Hunters need a Hunting Lodge, archers an Archery Range, smiths a Forge (they boost all damage) and healers a Chapel.
 - Mouse wheel or +/-: zoom. TAB or the x1/x2/x4/x8 buttons: game speed.
-- U: upgrade the settlement. P: pause. H: help. R: restart after a win or loss.
+- J / G: auto jobs / auto build on or off. By default a steward sets jobs from what the colony needs (food, sites, raids, wounded, wood and stone) and places the buildings it is short of. Settlers are matched to jobs by personality. Pressing a job's +/- takes over jobs by hand.
+- U: upgrade the settlement (always your call). P: pause. H: help. R: restart after a win or loss.
 
 ## Loop
 Gather -> build huts so settlers arrive (and feed them) -> upgrade Camp > Township > Village > Town > Stronghold > Castle
@@ -25,4 +26,5 @@ Gather -> build huts so settlers arrive (and feed them) -> upgrade Camp > Townsh
 - camelot/sim.py: game simulation, no graphics
 - camelot/social.py: settler personalities, moods and relationships (background; only famine departures use it so far)
 - main.py: pygame rendering and input
-- selftest.py: headless bot run for balance checks; smoke_ui.py: render check
+- camelot/steward.py: automatic jobs and building from the colony's needs
+- selftest.py: headless run for balance checks (steward plays; --manual uses the scripted bot); smoke_ui.py: render check

@@ -4,6 +4,7 @@ import random
 
 from . import settings as S
 from .social import Society
+from .steward import Steward
 
 
 def dist(ax, ay, bx, by):
@@ -208,6 +209,7 @@ class World:
         self.quota.update(woodcutter=1, builder=1)
         self.builders = Builder(self)
         self.society = Society(self)
+        self.steward = Steward(self)
         self.time = 0.0
         self.phase = "day"
         self.phase_t = 0.0
@@ -439,6 +441,7 @@ class World:
         return None
 
     def set_quota(self, job, delta):
+        self.steward.auto_jobs = False      # the player takes charge of jobs
         cap = self.job_cap(job)
         self.quota[job] = max(0, min(cap, self.quota[job] + delta))
         self.assign_t = 0
@@ -458,11 +461,32 @@ class World:
         v = S.ARRIVAL_BASE - 3.0 * self.tier - 5.0 * self.count("tavern")
         return max(S.ARRIVAL_MIN, v)
 
+    def job_fit(self, s, job):
+        """How well a settler suits a job, from their personality."""
+        m = s.mind
+        if m is None:
+            return 0.0
+        t = m.traits
+        fit = 2.0 if job == m.likes else (-2.0 if job == m.dislikes else 0.0)
+        if job in ("guard", "archer"):
+            fit += 2.0 * t["bravery"] + 0.5 * t["loyalty"]
+        elif job in ("builder", "mason", "woodcutter", "smith"):
+            fit += 1.5 * t["diligence"]
+        elif job in ("hunter",):
+            fit += t["curiosity"] + 0.5 * t["bravery"]
+        elif job == "healer":
+            fit += t["sociability"] + (1.0 - t["temper"])
+        elif job == "farmer":
+            fit += t["diligence"] + 0.5 * (1.0 - t["curiosity"])
+        return fit
+
     def assign_jobs(self):
         by = {j: [s for s in self.settlers if s.job == j] for j in S.JOBS}
         for j in S.JOBS:
             cap = self.job_cap(j)
             want = min(self.quota[j], cap)
+            if len(by[j]) > want:
+                by[j].sort(key=lambda o: self.job_fit(o, j), reverse=True)   # least suited go first
             while len(by[j]) > want:
                 s = by[j].pop()
                 self.free_settler(s)
@@ -472,7 +496,8 @@ class World:
             cap = self.job_cap(j)
             want = min(self.quota[j], cap)
             while len(by[j]) < want and idle:
-                s = idle.pop()
+                s = max(idle, key=lambda o: self.job_fit(o, j))           # best suited first
+                idle.remove(s)
                 s.job = j
                 s.target = None
                 s.timer = 0
@@ -992,6 +1017,7 @@ class World:
             self.update_enemy(e, dt)
         self.update_towers(dt)
         self.society.update(dt)
+        self.steward.update(dt)
         # regrow berries
         for n in self.nodes:
             if n.kind == "berry" and n.amount <= 0:

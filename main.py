@@ -75,6 +75,11 @@ class Game:
         self.cam[0] += (old_w - new_w) / 2
         self.cam[1] += (old_h - new_h) / 2
 
+    def quota_click(self, job, delta):
+        if self.w.steward.auto_jobs:
+            self.flash("Auto jobs off: you set the jobs now (J to turn back on)")
+        self.w.set_quota(job, delta)
+
     def set_speed(self, i):
         self.speed_i = i
         self.paused = False
@@ -113,6 +118,12 @@ class Game:
                 self.set_zoom(self.zoom / 1.25)
             elif ev.key == pygame.K_h:
                 self.help = not self.help
+            elif ev.key == pygame.K_j:
+                w.steward.auto_jobs = not w.steward.auto_jobs
+                self.flash("Auto jobs " + ("on" if w.steward.auto_jobs else "off"))
+            elif ev.key == pygame.K_g:
+                w.steward.auto_build = not w.steward.auto_build
+                self.flash("Auto build " + ("on" if w.steward.auto_build else "off"))
             elif ev.key == pygame.K_u:
                 err = w.upgrade()
                 if err:
@@ -445,8 +456,13 @@ class Game:
         else:
             self.text("Reach dawn to win!" if not w.state == "won" else "Victory!", (PANEL_X + 12, y), self.f, COL["good"])
             y += 28
-        self.text("Jobs (+/-)", (PANEL_X + 12, y), self.f, COL["dim"])
-        y += 22
+        st = w.steward
+        self.text("Jobs", (PANEL_X + 12, y), self.f, COL["dim"])
+        self.button((PANEL_X + 80, y - 1, 142, 21), f"[J] Auto jobs: {'ON' if st.auto_jobs else 'OFF'}",
+                    lambda: setattr(st, "auto_jobs", not st.auto_jobs), True,
+                    "The steward sets jobs from what the colony needs. Using +/- takes over by hand",
+                    selected=st.auto_jobs, font=self.fs)
+        y += 24
         counts = {j: sum(1 for s in w.settlers if s.job == j) for j in S.JOBS}
         idle = sum(1 for s in w.settlers if s.job == "idle")
         for j in S.JOBS:
@@ -455,11 +471,16 @@ class Game:
             self.text(f"{JOB_LABEL[j]}", (PANEL_X + 30, y + 2), self.f, COL["dim"] if locked else COL["text"])
             self.text(f"{counts[j]}/{w.quota[j]}", (PANEL_X + 135, y + 2), self.f, COL["dim"] if locked else COL["gold"])
             tip = JOB_TIP[j]
-            self.button((PANEL_X + 175, y, 22, 20), "-", lambda j=j: w.set_quota(j, -1), True, tip, font=self.f)
-            self.button((PANEL_X + 200, y, 22, 20), "+", lambda j=j: w.set_quota(j, 1), True, tip, font=self.f)
+            self.button((PANEL_X + 175, y, 22, 20), "-", lambda j=j: self.quota_click(j, -1), True, tip, font=self.f)
+            self.button((PANEL_X + 200, y, 22, 20), "+", lambda j=j: self.quota_click(j, 1), True, tip, font=self.f)
             if pygame.Rect(PANEL_X + 8, y, 165, 20).collidepoint(self.mouse_pos()):
                 self.tooltip = tip
             y += 23
+        self.button((PANEL_X + 10, y, 212, 21), f"[G] Auto build: {'ON' if st.auto_build else 'OFF'}",
+                    lambda: setattr(st, "auto_build", not st.auto_build), True,
+                    "The steward places buildings the colony is short of (not walls or upgrades)",
+                    selected=st.auto_build, font=self.fs)
+        y += 25
         self.text(f"Idle: {idle}   Guard slots: {w.guard_slots}", (PANEL_X + 12, y + 2), self.fs, COL["dim"])
         y += 16
         nsites = len(w.sites())
@@ -529,6 +550,7 @@ class Game:
                 "Jobs panel     set how many of each job you want (hover a job to see what it does)",
                 "Hunters, smiths, archers and healers need a lodge, forge, archery range or chapel",
                 "Mouse wheel or +/-  zoom     TAB or the x1-x8 buttons  game speed",
+                "J / G          auto jobs / auto build on or off (the steward runs the colony by need)",
                 "U              upgrade the settlement   P pause   H help", "",
                 "Settlers need housing (huts) and eat 2 food each dawn. Starved settlers leave.",
                 "Reach Castle and survive until dawn to win.  Lose the hall and it's over.", "",

@@ -150,3 +150,10 @@ PARTNER_AT = 75
 RIVAL_AT = -40
 GRIEF_DECAY = 0.5          # grief points lost per second
 MEMORY_LEN = 8             # remembered events per settler
+
+# ---- Steward: automatic jobs and building from the colony's needs (camelot/steward.py) ----
+STEWARD_JOBS_EVERY = 4.0   # seconds between job reviews
+STEWARD_BUILD_EVERY = 5.0  # seconds between building reviews
+STEWARD_MAX_SITES = 2      # don't start a new building while this many sites wait
+DEFENSE_SHARE = 0.25       # share of settlers kept as guards/archers by day...
+DEFENSE_SHARE_RAID = 0.45  # ...and when a raid is coming or under way

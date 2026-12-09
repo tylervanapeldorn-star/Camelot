@@ -1,5 +1,7 @@
-"""Headless balance check: a simple bot plays the game and we print how it went.
-Usage: python selftest.py [seconds] [seed]"""
+"""Headless balance check: the colony runs itself and we print how it went.
+Usage: python selftest.py [seconds] [seed] [--manual]
+By default the built-in steward manages jobs and building (only the hall upgrade is pressed here).
+--manual turns the steward off and uses the scripted bot below instead."""
 import sys
 from camelot import settings as S
 from camelot.sim import World
@@ -64,15 +66,22 @@ def bot(w):
     return (0, 0)
 
 def main():
-    secs = float(sys.argv[1]) if len(sys.argv) > 1 else 1500
-    seed = int(sys.argv[2]) if len(sys.argv) > 2 else 1
+    args = [a for a in sys.argv[1:] if not a.startswith("--")]
+    manual = "--manual" in sys.argv
+    secs = float(args[0]) if len(args) > 0 else 1500
+    seed = int(args[1]) if len(args) > 1 else 1
     w = World(seed)
+    if manual:
+        w.steward.auto_jobs = w.steward.auto_build = False
     dt = 1 / 30
     t = 0
     nxt = 0
     while t < secs and w.state == "playing":
         if t >= nxt:
-            bot(w)
+            if manual:
+                bot(w)
+            elif not w.upgrade_error():
+                w.upgrade()
             nxt += 2
         # leader auto-gather near hall: teleport-free simple behaviour (stand still, fight)
         w.update(dt, (0, 0), False)
@@ -82,4 +91,5 @@ def main():
                   f"res={w.res} enemies={len(w.enemies)} hallhp={int(w.hall.hp)}")
     print("RESULT:", w.state, "day", w.day, "tier", S.TIERS[w.tier]["name"], "stats", w.stats)
 
-main()
+if __name__ == "__main__":
+    main()

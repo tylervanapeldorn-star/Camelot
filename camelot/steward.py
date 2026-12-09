@@ -1,0 +1,179 @@
+"""The steward: runs the colony on its own, based on what it needs.
+
+Two switches, both on by default:
+- auto_jobs: every few seconds, work out how many of each job the colony needs (food running low,
+  sites waiting for builders, a raid coming, wounded to heal, stone for the next upgrade) and set the
+  job quotas to match. Settlers are matched to jobs by personality (see World.job_fit).
+- auto_build: place the next building the colony needs (housing, food, defence, then growth)
+  when it can afford it. It only builds what the colony is short of, so resources still pile up
+  for the settlement upgrade, which stays the player's call.
+
+The player can still do everything by hand: changing a quota turns auto_jobs off, and placing
+buildings works alongside auto_build.
+"""
+import math
+
+from . import settings as S
+
+
+class Steward:
+    def __init__(self, world):
+        self.w = world
+        self.auto_jobs = True
+        self.auto_build = True
+        self.jobs_t = 0.0
+        self.build_t = 2.0
+        self.reason = ""           # why the last building was ordered (for UI/debug)
+
+    def update(self, dt):
+        self.jobs_t -= dt
+        self.build_t -= dt
+        if self.auto_jobs and self.jobs_t <= 0:
+            self.jobs_t = S.STEWARD_JOBS_EVERY
+            self.plan_jobs()
+        if self.auto_build and self.build_t <= 0:
+            self.build_t = S.STEWARD_BUILD_EVERY
+            self.plan_build()
+
+    # ------------------------------------------------------------ needs
+    def raid_soon(self):
+        w = self.w
+        if w.phase == "night":
+            return bool(w.raid_info or w.enemies or w.spawn_queue)
+        return w.night + 1 >= S.FIRST_RAID_NIGHT and w.phase_t > S.DAY_LEN * 0.7
+
+    def food_days(self):
+        """Dawns the current food would last."""
+        upkeep = S.FOOD_PER_SETTLER * max(1, self.w.pop)
+        return self.w.res["food"] / upkeep
+
+    def site_work(self):
+        return sum(b.work - b.progress for b in self.w.sites())
+
+    def shortfall(self):
+        """Wood and stone still missing for the next upgrade, the next wanted building and a small float."""
+        w = self.w
+        need = dict(wood=80, stone=30)
+        for k, v in (w.upgrade_cost() or {}).items():
+            if k in need:
+                need[k] += v
+        wants = self.wants()
+        if wants:
+            for k, v in S.BUILDINGS[wants[0][0]]["cost"].items():
+                if k in need:
+                    need[k] += v
+        return max(0, need["wood"] - w.res["wood"]), max(0, need["stone"] - w.res["stone"])
+
+    def wounded(self):
+        return sum(1 for s in self.w.settlers if s.hp < s.max_hp * 0.8)
+
+    # ------------------------------------------------------------ jobs
+    def plan_jobs(self):
+        w = self.w
+        pop = w.pop
+        left = pop
+        q = {j: 0 for j in S.JOBS}
+
+        def give(job, n):
+            nonlocal left
+            n = int(max(0, min(n, left, w.job_cap(job))))
+            q[job] += n
+            left -= n
+
+        stage = w.raid_stage() if w.night + 1 >= S.FIRST_RAID_NIGHT else -1
+        share = S.DEFENSE_SHARE_RAID if self.raid_soon() else S.DEFENSE_SHARE
+        fighters = 0 if stage < 0 and not w.enemies else math.ceil(pop * (share + 0.03 * max(0, stage)))
+        archers = min(w.job_cap("archer"), fighters // 2)
+        give("archer", archers)
+        give("guard", fighters - q["archer"])
+        if w.job_cap("healer"):
+            give("healer", 2 if self.wounded() >= 3 else 1)
+        give("smith", w.job_cap("smith") if pop >= 12 else 0)
+        # builders: one per ~25s of waiting work, at least one when anything waits
+        work = self.site_work()
+        give("builder", 0 if work <= 0 else min(max(1, pop // 4), 1 + int(work // 25)))
+        if not q["builder"] and pop >= 6:
+            give("builder", 1)    # one on standby: repairs and wood
+        # food: more hands when stores are low, fewer when they're full
+        days = self.food_days()
+        food_share = 0.45 if days < 1 else (0.33 if days < 3 else (0.22 if days < 6 else 0.12))
+        food = math.ceil(pop * food_share)
+        give("farmer", min(food, 2 * w.count("farm")))
+        give("hunter", food - q["farmer"])
+        if food > q["farmer"] + q["hunter"]:
+            give("farmer", food - q["farmer"] - q["hunter"])   # berry pickers
+        # everyone else gathers, split between wood and stone by what's missing
+        dw, ds = self.shortfall()
+        stone_share = ds / (dw + ds) if dw + ds > 0 else 0.3
+        masons = round(left * stone_share) if pop >= 3 else 0
+        if left >= 2:
+            masons = max(0, min(masons, left - 1))    # always keep a woodcutter
+        give("mason", masons)
+        give("woodcutter", left)
+        w.quota.update(q)
+
+    # ------------------------------------------------------------ building
+    def wants(self):
+        """Buildings the colony needs now, most urgent first, each with a reason."""
+        w = self.w
+        n = lambda k: w.count(k, sites=True)
+        out = []
+        if w.pop >= w.housing - 1 and n("hut") == w.count("hut"):
+            out.append(("hut", "more housing"))
+        if self.food_days() < 2 and n("farm") * 2 < max(2, w.pop // 3):
+            out.append(("farm", "food is short"))
+        if w.pop >= 4 and n("lodge") < 1 + w.pop // 20:
+            out.append(("lodge", "more food"))
+        if w.tier >= 1:
+            if n("tower") < 2 + 2 * w.tier:
+                out.append(("tower", "defence"))
+            if n("storehouse") < 1:
+                out.append(("storehouse", "shorter trips for gatherers"))
+            if n("range") < 1 + w.tier // 2:
+                out.append(("range", "archers"))
+            if n("tavern") < 1 + w.tier // 2:
+                out.append(("tavern", "more settlers"))
+        if w.tier >= 2:
+            if n("barracks") < 1:
+                out.append(("barracks", "more guards"))
+            if n("forge") < 1:
+                out.append(("forge", "better weapons"))
+            if n("market") < 1:
+                out.append(("market", "gold"))
+        if w.tier >= 3 and n("chapel") < 1:
+            out.append(("chapel", "healers"))
+        if n("farm") * 2 < w.pop // 3:
+            out.append(("farm", "food for a growing colony"))
+        return out
+
+    def plan_build(self):
+        w = self.w
+        if len(w.sites()) >= S.STEWARD_MAX_SITES:
+            return
+        for kind, why in self.wants():
+            spec = S.BUILDINGS[kind]
+            if spec["tier"] > w.tier or not w.can_afford(spec["cost"]):
+                continue
+            spot = self.find_spot(kind)
+            if spot and w.build(kind, *spot) is None:
+                self.reason = f"{spec['name']}: {why}"
+                w.say(f"Your steward orders a {spec['name'].lower()} ({why}).", "info")
+                return
+
+    def find_spot(self, kind):
+        """A free spot inside the border: towers out near the edge, everything else close in."""
+        w = self.w
+        hx, hy = w.hall.x, w.hall.y
+        if kind == "tower":
+            rings = [w.radius * f for f in (0.78, 0.7, 0.86, 0.62)]
+        else:
+            rings = list(range(95 + 10 * w.tier, int(w.radius) - 40, 26))
+        for r in rings:
+            steps = max(8, int(2 * math.pi * r / 40))
+            start = w.rng.random() * math.tau
+            for i in range(steps):
+                a = start + i * math.tau / steps
+                x, y = hx + math.cos(a) * r, hy + math.sin(a) * r
+                if w.placement_error(kind, x, y) is None:
+                    return x, y
+        return None

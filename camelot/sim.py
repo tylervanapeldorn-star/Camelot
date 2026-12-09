@@ -1,4 +1,5 @@
 """Headless simulation. No pygame in here, so it can be tested and balanced without a window."""
+import heapq
 import math
 import random
 
@@ -582,9 +583,14 @@ class World:
     def skill(self, s, job=None):
         """Work multiplier from a settler's level and prestige stars in a job."""
         k = s.skills.get(job or s.job)
-        if not k:
-            return 1.0
-        return 1.0 + S.SKILL_PER_LEVEL * (k[0] - 1) + S.SKILL_STAR * k[1]
+        base = 1.0 if not k else 1.0 + S.SKILL_PER_LEVEL * (k[0] - 1) + S.SKILL_STAR * k[1]
+        return base * self.mood_mult(s)
+
+    @staticmethod
+    def mood_mult(s):
+        """Happy people work faster, miserable ones drag their feet."""
+        m = getattr(s, "mind", None)
+        return 1.0 if m is None else 1.0 + S.MOOD_WORK * (m.mood - 50) / 100
 
     @staticmethod
     def skill_need(level, stars):
@@ -1143,16 +1149,126 @@ class World:
         d = dist(e.x, e.y, tx, ty)
         if d < 3:
             return True
+        if d > 14 and isinstance(e, Settler):
+            wp = self.waypoint(e, tx, ty)
+            if wp is not None:                  # round the buildings in the way
+                wx, wy = wp
+                dw = dist(e.x, e.y, wx, wy) or 1
+                step = min(dw, speed * dt)
+                e.x += (wx - e.x) / dw * step
+                e.y += (wy - e.y) / dw * step
+                e.walked = getattr(e, "walked", 0.0) + step
+                if dw - step < 4:
+                    e.path.pop(0)
+                return False
         step = min(d, speed * dt)
         e.x += (tx - e.x) / d * step
         e.y += (ty - e.y) / d * step
         e.walked = getattr(e, "walked", 0.0) + step
         return step >= d - 0.01
 
+    PATH_CELL = 20
+
+    def blocked_cells(self):
+        """Grid cells that buildings (not walls or pits) stand on, rebuilt when the town changes."""
+        if getattr(self, "_cells", None) is None or self.time >= self._cells_t or len(self.buildings) != self._cells_n:
+            c, cells = self.PATH_CELL, set()
+            for b in self.buildings:
+                if b.ground or b.is_wall:
+                    continue
+                for cx in range(int((b.x - b.w / 2 - 7) // c), int((b.x + b.w / 2 + 7) // c) + 1):
+                    for cy in range(int((b.y - b.h / 2 - 7) // c), int((b.y + b.h / 2 + 7) // c) + 1):
+                        px, py = (cx + 0.5) * c, (cy + 0.5) * c
+                        if abs(px - b.x) < b.w / 2 + 7 and abs(py - b.y) < b.h / 2 + 7:
+                            cells.add((cx, cy))
+            new = cells != getattr(self, "_cells", None)
+            self._cells, self._cells_t, self._cells_n = cells, self.time + 1.0, len(self.buildings)
+            if new:
+                self._cells_v = getattr(self, "_cells_v", 0) + 1
+        return self._cells
+
+    def clear_line(self, x0, y0, x1, y1, cells):
+        """True when a straight walk from (x0, y0) to (x1, y1) doesn't cross a building
+        (the first and last few steps don't count: people start and stop right next to buildings)."""
+        c = self.PATH_CELL
+        d = dist(x0, y0, x1, y1)
+        n = int(d // 8)
+        for i in range(1, n):
+            f = i / n
+            if f * d < 12 or (1 - f) * d < 12:
+                continue
+            if (int((x0 + (x1 - x0) * f) // c), int((y0 + (y1 - y0) * f) // c)) in cells:
+                return False
+        return True
+
+    def waypoint(self, e, tx, ty):
+        """The next point to walk to on the way to (tx, ty), or None to walk straight there."""
+        cells = self.blocked_cells()
+        goal = (round(tx), round(ty))
+        if getattr(e, "path_goal", None) != goal or getattr(e, "path_v", None) != self._cells_v:
+            e.path_goal, e.path_v = goal, self._cells_v
+            e.path = self.find_path(e.x, e.y, tx, ty, cells)
+        if not e.path:
+            return None
+        return e.path[0]
+
+    def find_path(self, x0, y0, x1, y1, cells):
+        """A* over a coarse grid round the town's buildings; smoothed to a few corner points. [] = go straight."""
+        if self.clear_line(x0, y0, x1, y1, cells):
+            return []
+        c = self.PATH_CELL
+        s, g = (int(x0 // c), int(y0 // c)), (int(x1 // c), int(y1 // c))
+        pad = 8
+        lo = (min(s[0], g[0]) - pad, min(s[1], g[1]) - pad)
+        hi = (max(s[0], g[0]) + pad, max(s[1], g[1]) + pad)
+        near = lambda p, q: abs(p[0] - q[0]) <= 1 and abs(p[1] - q[1]) <= 1
+        free = lambda p: p not in cells or near(p, s) or near(p, g)
+        h = lambda p: math.hypot(p[0] - g[0], p[1] - g[1])
+        openq, came, cost = [(h(s), 0.0, s)], {s: None}, {s: 0.0}
+        steps = 0
+        while openq:
+            f, gc, p = heapq.heappop(openq)
+            if p == g:
+                break
+            if gc > cost.get(p, 1e9):
+                continue
+            steps += 1
+            if steps > 5000:
+                return []
+            for dx, dy, w in ((1, 0, 1), (-1, 0, 1), (0, 1, 1), (0, -1, 1), (1, 1, 1.414), (1, -1, 1.414), (-1, 1, 1.414), (-1, -1, 1.414)):
+                q = (p[0] + dx, p[1] + dy)
+                if not (lo[0] <= q[0] <= hi[0] and lo[1] <= q[1] <= hi[1]) or not free(q):
+                    continue
+                if dx and dy and not (free((p[0] + dx, p[1])) and free((p[0], p[1] + dy))):
+                    continue                    # no cutting corners
+                nc = gc + w
+                if nc < cost.get(q, 1e9):
+                    cost[q], came[q] = nc, p
+                    heapq.heappush(openq, (nc + h(q), nc, q))
+        if g not in came:
+            return []
+        pts, p = [], g
+        while p is not None:
+            pts.append(((p[0] + 0.5) * c, (p[1] + 0.5) * c))
+            p = came[p]
+        pts.reverse()
+        pts[0], pts[-1] = (x0, y0), (x1, y1)
+        out, cur, i = [], pts[0], 0                 # string-pull: skip points we can see past
+        while i < len(pts) - 1:
+            j = len(pts) - 1
+            while j > i + 1 and not self.clear_line(cur[0], cur[1], pts[j][0], pts[j][1], cells):
+                j -= 1
+            cur = pts[j]
+            out.append(cur)
+            i = j
+        return out[:-1]                             # the goal itself is walked to straight
+
     def update_settler(self, s, dt):
         s.cooldown = max(0, s.cooldown - dt)
         hall = self.hall
-        enemies_near = self.nearest_enemy(s.x, s.y, self._alarm, armed=True)
+        self.heal_rest(s, dt)
+        nerve = s.mind.traits["bravery"] if s.mind else 0.5
+        enemies_near = self.nearest_enemy(s.x, s.y, self._alarm * (1 - S.BRAVE_ALARM * nerve), armed=True)
         # civilians run for the hall when raiders get close
         if s.asleep and (enemies_near or s.home not in self.buildings):
             s.asleep = False                        # woken by raiders, or the house is gone
@@ -1200,6 +1316,62 @@ class World:
             self.update_child(s, dt)
         else:
             self.update_idle(s, dt)
+
+    def heal_rest(self, s, dt):
+        """Wounds heal on their own: quickly at rest, slowly otherwise, not at all in the thick of a fight."""
+        if s.hp >= s.max_hp:
+            return
+        rest = s.asleep or s.hidden or s.on_break is not None or \
+            (getattr(s, "falling_back", False) and dist(s.x, s.y, self.hall.x, self.hall.y) < 110)
+        if rest:
+            s.hp = min(s.max_hp, s.hp + S.REST_HEAL * dt)
+        elif self.time - getattr(s, "hurt_t", -99.0) > S.CALM_T:
+            s.hp = min(s.max_hp, s.hp + S.IDLE_HEAL * dt)
+
+    def fall_back(self, s, dt):
+        """Badly hurt guards and archers go back to the hall to mend, then return. True while they do."""
+        if s.hp < s.max_hp * S.FALL_BACK:
+            if not getattr(s, "falling_back", False):
+                self.fx("text", x=s.x, y=s.y - 16, text="falls back", color=(240, 200, 120), ttl=0.9)
+            s.falling_back = True
+        elif s.hp >= s.max_hp * S.RALLY_BACK:
+            s.falling_back = False
+        if not getattr(s, "falling_back", False):
+            return False
+        h = self.hall
+        if dist(s.x, s.y, h.x, h.y) < 110 and self.nearest_enemy(s.x, s.y, 24, armed=True):
+            return False                        # cornered at the hall: fight
+        self.move(s, h.x + math.cos(s.post_angle) * h.w * 0.4, h.y + h.h / 2 + 16, S.SETTLER_SPEED * 1.1, dt)
+        return True
+
+    def update_muster(self, dt):
+        """At war, fighters gather at a muster point on the border, then march out together."""
+        war = self.war
+        if war is None:
+            self.muster = None
+            return
+        m = getattr(self, "muster", None)
+        if m is None or m["camp"] is not war:
+            h = self.hall
+            a = math.atan2(war.y - h.y, war.x - h.x)
+            r = self.radius + 70
+            m = self.muster = dict(camp=war, x=h.x + math.cos(a) * r, y=h.y + math.sin(a) * r, t=0.0, go=False)
+        if m["go"]:
+            return
+        m["t"] += dt
+        ready = [s for s in self.settlers if s.job in ("guard", "archer") and not getattr(s, "falling_back", False)]
+        there = sum(1 for s in ready if dist(s.x, s.y, m["x"], m["y"]) < 70)
+        if ready and (there >= S.MUSTER_SHARE * len(ready) or m["t"] >= S.MUSTER_MAX):
+            m["go"] = True
+            self.say(f"{there} fighters march out together for {war.name}!", "info")
+
+    def marching(self, s, dt):
+        """Waiting at the muster point. True while the army is still gathering."""
+        m = getattr(self, "muster", None)
+        if m is None or m["go"]:
+            return False
+        self.move(s, m["x"] + math.cos(s.post_angle) * 26, m["y"] + math.sin(s.post_angle) * 26, S.SETTLER_SPEED * 1.1, dt)
+        return True
 
     # ------------------------------------------------------------ everyday life
     def daily_life(self, s, dt):
@@ -1576,6 +1748,8 @@ class World:
         if s.max_hp != ahp:
             s.hp = ahp * s.hp / s.max_hp
             s.max_hp = ahp
+        if self.fall_back(s, dt):
+            return
         foe = self.nearest_enemy(s.x, s.y, 320)
         if foe:
             if dist(s.x, s.y, foe.x, foe.y) <= S.ARCHER_RANGE + self.shot_reach + bow[1]:
@@ -1587,6 +1761,8 @@ class World:
                 self.move(s, foe.x, foe.y, S.SETTLER_SPEED, dt)
             return
         war = self.war
+        if war is not None and self.marching(s, dt):
+            return
         if war is not None:
             if dist(s.x, s.y, war.x, war.y) <= S.CAMP_CORE + S.ARCHER_RANGE * 0.7:
                 if s.cooldown <= 0:
@@ -1647,6 +1823,8 @@ class World:
             frac = s.hp / s.max_hp
             s.max_hp = ghp
             s.hp = s.max_hp * frac
+        if self.fall_back(s, dt):
+            return
         foe = self.nearest_enemy(s.x, s.y, 230)
         if foe:
             if dist(s.x, s.y, foe.x, foe.y) <= foe.radius + 16:
@@ -1657,6 +1835,8 @@ class World:
                 self.move(s, foe.x, foe.y, S.SETTLER_SPEED * 1.1, dt)
             return
         war = self.war
+        if war is not None and self.marching(s, dt):
+            return
         if war is not None:
             if dist(s.x, s.y, war.x, war.y) <= S.CAMP_CORE + 16:
                 if s.cooldown <= 0:
@@ -1673,6 +1853,7 @@ class World:
     # ------------------------------------------------------------ combat
     def hit_enemy(self, e, dmg, fx_, fy_):
         e.hp -= dmg
+        e.hurt_t = self.time
         self.fx("slash", x=e.x, y=e.y, ttl=0.15)
         if e.hp <= 0:
             self.stats["kills"] += 1
@@ -1703,14 +1884,21 @@ class World:
 
     def damage_friendly(self, t, dmg):
         t.hp -= dmg
+        t.hurt_t = self.time
         self.fx("slash", x=t.x, y=t.y, ttl=0.15)
 
     def update_enemy(self, e, dt):
         e.cooldown = max(0, e.cooldown - dt)
         e.retarget -= dt
         spec = S.ENEMIES[e.kind]
+        if e.role in ("folk", "guard") and e.hp < e.max_hp and self.time - getattr(e, "hurt_t", -99.0) > S.CALM_T:
+            e.hp = min(e.max_hp, e.hp + e.max_hp * S.ENEMY_HEAL * dt)     # resting at home
         if e.role == "folk":
             self.rivals.update_folk(e, dt)
+            return
+        if e.role == "raid" and e.camp is not None and e.hp < e.max_hp * S.FLEE_HP:
+            e.role, e.loot, e.target = "loot", {}, None      # its nerve breaks: run for home
+            self.fx("text", x=e.x, y=e.y - 16, text="flees!", color=(240, 200, 120), ttl=0.9)
             return
         if e.role == "loot":
             self.rivals.bring_loot(e, dt)
@@ -1872,6 +2060,9 @@ class World:
                 self.say("You return to your people.", "good")
             return
         L.cooldown = max(0, L.cooldown - dt)
+        if L.hp < L.max_hp and self.time - getattr(L, "hurt_t", -99.0) > S.CALM_T:
+            near = dist(L.x, L.y, self.hall.x, self.hall.y) < 110
+            L.hp = min(L.max_hp, L.hp + (S.REST_HEAL if near else S.IDLE_HEAL) * dt)
         dx, dy = move
         n = math.hypot(dx, dy)
         if n:
@@ -2169,6 +2360,7 @@ class World:
         self.update_towers(dt)
         self.update_spikes(dt)
         self.rivals.update(dt)
+        self.update_muster(dt)
         if self.war is not None and (self.spawn_queue or self.raiders()):
             self.call_off("A warband is coming! Your fighters hurry home.")
         self.society.update(dt)

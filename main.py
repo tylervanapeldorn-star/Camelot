@@ -43,8 +43,11 @@ def person_doing(w, s):
         return "Bringing a find home"
     if s.carry:
         return f"Carrying {s.carry} {s.carry_res} home"
+    if s.job in ("guard", "archer") and getattr(s, "falling_back", False):
+        return "Falling back to the hall to mend"
     if s.job in ("guard", "archer") and w.war is not None:
-        return f"Marching on {w.war.name}"
+        m = getattr(w, "muster", None)
+        return f"Mustering to march on {w.war.name}" if m and not m["go"] else f"Marching on {w.war.name}"
     if s.job == "builder" and s.target is not None and hasattr(s.target, "built"):
         return f"Building the {S.BUILDINGS[s.target.kind]['name'].lower()}"
     return DOING.get(s.job, "Busy")
@@ -1133,7 +1136,7 @@ class Game:
         lines.append((f"Health {math.ceil(s.hp)}/{math.ceil(s.max_hp)}", COL["text"]))
         if m:
             word = "Happy" if m.mood >= 75 else "Content" if m.mood >= 55 else "Uneasy" if m.mood >= 35 else "Miserable"
-            lines.append((f"Mood {round(m.mood)}: {word}" + (", grieving" if m.grief > 5 else ""), COL["good"] if m.mood >= 55 else COL["bad"] if m.mood < 35 else COL["gold"]))
+            lines.append((f"Mood {round(m.mood)}: {word}" + (", grieving" if m.grief > 5 else "") + f". Works x{w.mood_mult(s):.2f} for it", COL["good"] if m.mood >= 55 else COL["bad"] if m.mood < 35 else COL["gold"]))
         life = w.lifespan(s)
         lines.append((f"Age {int(s.age)}" + (", an elder" if s.age >= S.ELDER_AGE else "") + f". Health: {w.health_word(s)}"
                       + ("" if s.child else f", likely to live to about {int(life)}"), COL["gold"] if life - s.age < 4 else COL["text"]))

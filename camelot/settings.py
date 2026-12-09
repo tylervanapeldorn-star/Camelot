@@ -485,6 +485,19 @@ DEFENSE_SHARE = 0.25       # share of settlers kept as guards/archers by day...
 DEFENSE_SHARE_RAID = 0.45  # ...and when a raid is coming or under way
 
 # ---- Stuck failsafe (World.watchdog) ----
+# ---- people and enemies: healing, nerve, mood
+REST_HEAL = 2.0            # hp per second while asleep, sheltering, on a break or recovering at the hall
+IDLE_HEAL = 0.25           # hp per second for anyone else who hasn't been hurt for a while
+CALM_T = 6.0               # seconds since the last wound before natural healing starts
+FALL_BACK = 0.3            # guards and archers below this share of health fall back to the hall...
+RALLY_BACK = 0.8           # ...and go back out at this share
+MOOD_WORK = 0.3            # work speed from mood: x0.85 when miserable .. x1.15 when happy
+BRAVE_ALARM = 0.4          # the bravest civilians wait until raiders are 40% closer before they run
+MUSTER_SHARE = 0.7         # at war, fighters wait at the muster point until this share has arrived...
+MUSTER_MAX = 25.0          # ...or this many seconds have passed, then march together
+FLEE_HP = 0.25             # raiders this badly hurt break and run for home
+FOLK_SCARE = 120           # camp workers run for their tents when armed people come this close
+ENEMY_HEAL = 0.02          # share of health a resting camp guard or worker gets back each second
 STUCK_CHECK = 3.0          # seconds between checks
 STUCK_WALK = 200           # walked at least this far since the last check (most of the time)...
 STUCK_NET = 12             # ...but ended up less than this from where it started = stuck

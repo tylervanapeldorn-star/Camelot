@@ -559,6 +559,12 @@ class Rivals:
             return
         hm = min(c.homes(), key=lambda o: dist(e.x, e.y, o.x, o.y))
         home = (hm.x + math.cos(e.post) * (S.CAMP_CORE + 8), hm.y + math.sin(e.post) * (S.CAMP_CORE + 8))
+        if self.scared(e, dt):                # armed strangers about: run for the tents
+            e.target = None
+            if e.task == "hunt":
+                e.phase = None
+            self.walk(e, *home, dt, 1.25)
+            return
         if e.carry and (e.want is None or w.phase == "night"):
             if self.walk(e, *home, dt):
                 c.stock[e.carry_res] += e.carry
@@ -638,6 +644,22 @@ class Rivals:
                     e.target = None
                 if e.carry >= S.CAMP_CARRY:
                     e.want = None             # full: home with it
+
+    def scared(self, e, dt):
+        """True while one of your fighters (or you) was seen close by in the last few seconds."""
+        e.scan_t = getattr(e, "scan_t", 0.0) - dt
+        e.scare_t = getattr(e, "scare_t", 0.0) - dt
+        if e.scan_t <= 0:
+            e.scan_t = 0.5
+            w, r = self.w, S.FOLK_SCARE
+            armed = [s for s in w.settlers if s.job in ("guard", "archer") and not s.indoors]
+            if w.leader.alive:
+                armed.append(w.leader)
+            if any(abs(s.x - e.x) < r and abs(s.y - e.y) < r and dist(s.x, s.y, e.x, e.y) < r for s in armed):
+                if e.scare_t <= 0:
+                    w.fx("text", x=e.x, y=e.y - 14, text="!", color=(250, 230, 120), ttl=0.6)
+                e.scare_t = 4.0
+        return e.scare_t > 0
 
     def hunt(self, e, c, home, dt):
         """A trip out past the camp's land after game, then home with the meat."""

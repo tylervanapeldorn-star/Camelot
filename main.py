@@ -14,10 +14,11 @@ COL = dict(grass=(74, 110, 62), grass2=(68, 103, 57), ui=(30, 28, 34), ui2=(46, 
            dim=(160, 155, 145), good=(120, 210, 120), bad=(230, 100, 90), gold=(240, 205, 80))
 RES_COL = dict(wood=(170, 120, 70), stone=(170, 170, 185), food=(220, 190, 80), gold=(240, 205, 80),
                crowns=(200, 215, 235), clay=(185, 105, 70), iron=(120, 130, 150), herbs=(110, 190, 100),
-               planks=(200, 160, 100), bricks=(180, 80, 60), tools=(150, 160, 175), wool=(235, 235, 220), cloth=(170, 140, 210), ale=(200, 150, 50))
+               planks=(200, 160, 100), bricks=(180, 80, 60), tools=(150, 160, 175), wool=(235, 235, 220), cloth=(170, 140, 210), ale=(200, 150, 50),
+               weapons=(200, 205, 215), bows=(160, 120, 70), armor=(120, 130, 150))
 RES_OPEN = dict(clay=1, iron=2)   # settlement tier when a resource shows in the top bar (or once you have some)
-TRADE_RECT = pygame.Rect(170, 50, 560, 440)
-ECON_RECT = pygame.Rect(120, 50, 660, 470)
+TRADE_RECT = pygame.Rect(170, 40, 560, 600)
+ECON_RECT = pygame.Rect(120, 44, 660, 610)
 PICK_RECT = pygame.Rect(8, S.TOP_BAR + 22, 290, 140)
 TECH_RECT = pygame.Rect(8, 40, 1264, 672)
 BRANCH_COL = [(150, 110, 60), (150, 160, 60), (170, 70, 60), (90, 110, 170), (150, 90, 160)]
@@ -26,7 +27,8 @@ TRAIT_WORDS = dict(bravery=("brave", "timid"), diligence=("hard-working", "lazy"
 DOING = dict(woodcutter="Cutting wood", builder="Building", mason="Quarrying", miner="Mining", farmer="Working the fields",
              guard="On guard", hunter="Hunting", scout="Scouting the wilds", baker="Baking bread", innkeeper="Running the tavern",
              merchant="Haggling at the market", scholar="Studying", smith="Forging weapons", archer="Watching for raiders",
-             healer="Tending the sick", idle="Wandering, looking for work")
+             healer="Tending the sick", idle="Wandering, looking for work", bowyer="Making bows",
+             bladesmith="Forging weapons", armorer="Making armor")
 
 
 def person_doing(w, s):
@@ -58,7 +60,8 @@ def skill_str(k):
 JOB_LABEL = dict(woodcutter="Woodcutters", builder="Builders", mason="Masons", miner="Miners", farmer="Farmers", guard="Guards",
                  hunter="Hunters", scout="Scouts", baker="Bakers", innkeeper="Innkeepers",
                  merchant="Merchants", scholar="Scholars", smith="Smiths", archer="Archers", healer="Healers",
-                 sawyer="Sawyers", shepherd="Shepherds", brickmaker="Brickmakers", weaver="Weavers", brewer="Brewers", toolmaker="Toolmakers")
+                 sawyer="Sawyers", shepherd="Shepherds", brickmaker="Brickmakers", weaver="Weavers", brewer="Brewers", toolmaker="Toolmakers",
+                 bowyer="Bowyers", bladesmith="Bladesmiths", armorer="Armorers")
 JOB_TIP = dict(woodcutter="Cut trees for wood", builder="Build sites, repair damage, else cut wood",
                mason="Quarry rocks for stone (and dig clay from Township)",
                miner="Dig iron, and gold from veins at Town. Needs a Mine (3 each)", farmer="Work farms (2 each), else pick berries",
@@ -75,7 +78,10 @@ JOB_TIP = dict(woodcutter="Cut trees for wood", builder="Build sites, repair dam
                brickmaker="Fire 2 clay and 1 wood into 2 bricks. Needs a Brickworks (2 each)",
                weaver="Weave 2 wool into 1 cloth. Needs a Weavery (2 each)",
                brewer="Brew 3 food into 2 ale, only with food to spare. Needs a Brewery (2 each)",
-               toolmaker="Make tools from 1 iron and 1 plank. Needs a Workshop (2 each)")
+               toolmaker="Make tools from 1 iron and 1 plank. Needs a Workshop (2 each)",
+               bowyer="Make bows for archers from 2 planks and 1 wool. Needs a Fletcher (2 each)",
+               bladesmith="Forge weapons for guards from 2 iron and 1 plank. Needs a Weaponsmith (2 each)",
+               armorer="Make armor for guards and archers from 2 iron and 1 cloth. Needs an Armorsmith (2 each)")
 SPEEDS = [1, 2, 4, 8]
 
 
@@ -470,6 +476,16 @@ class Game:
                 elif b.kind == "workshop":
                     pygame.draw.line(scr, (210, 210, 220), (sx - 8, sy + 8), (sx + 8, sy - 8), 3)
                     pygame.draw.line(scr, (160, 110, 60), (sx - 8, sy - 8), (sx + 8, sy + 8), 3)
+                elif b.kind == "fletchery":       # a bow on the wall
+                    pygame.draw.arc(scr, (110, 75, 40), (sx - 10, sy - 12, 14, 24), -1.4, 1.4, 3)
+                    pygame.draw.line(scr, (230, 225, 210), (sx + 2, sy - 11), (sx + 2, sy + 11), 1)
+                elif b.kind == "weaponsmith":     # crossed swords
+                    pygame.draw.line(scr, (220, 225, 235), (sx - 9, sy + 9), (sx + 9, sy - 9), 3)
+                    pygame.draw.line(scr, (220, 225, 235), (sx - 9, sy - 9), (sx + 9, sy + 9), 3)
+                    pygame.draw.rect(scr, (90, 90, 95), (r.right - 14, r.top - 10, 8, 14))
+                elif b.kind == "armorsmith":      # a helm
+                    pygame.draw.circle(scr, (170, 175, 185), (sx, sy), 9)
+                    pygame.draw.rect(scr, (40, 40, 45), (sx - 6, sy - 1, 12, 3))
                 elif b.kind == "outpost":
                     pygame.draw.polygon(scr, (90, 65, 40), [(r.left - 2, r.top + 4), (r.right + 2, r.top + 4), (sx, r.top - 12)])
                     pygame.draw.line(scr, (60, 40, 25), (sx, r.top - 12), (sx, r.top - 28), 2)
@@ -937,6 +953,7 @@ class Game:
                 "Builders       construct sites and repair damage. Hold SPACE at a site to build it yourself",
                 "Walls          drag with the mouse to paint a line",
                 "Economy (E)    sawmills, pastures, brickworks, weaveries, breweries and workshops turn raw goods into planks, bricks, wool, cloth, ale and tools",
+                "Arms    a Fletcher, Weaponsmith and Armorsmith make bows, weapons and armor; guards and archers take them from the stores",
                 "Jobs panel     set how many of each job you want (hover a job to see what it does)",
                 "Hunters, scouts, smiths, archers, healers need a lodge, scout camp, forge, range or chapel",
                 "Bakers, innkeepers, merchants, scholars work at a bakery, tavern, market or school. Folk sleep at night",
@@ -1079,6 +1096,11 @@ class Game:
             pct = 100 if done else int(100 * kk[2] / w.skill_need(kk[0], kk[1]))
             nxt = "fully prestiged" if done else (f"{pct}% to level {kk[0] + 1}" if kk[0] < S.SKILL_MAX else f"{pct}% to star {kk[1] + 1}")
             lines.append((f"Skill {skill_str(kk)}, {nxt}. Works at x{w.skill(s):.2f}", (150, 200, 255)))
+        if s.job in S.GEAR:
+            have = [dict(weapons="weapon", bows="bow", armor="armor")[g] for g in S.GEAR[s.job] if g in s.gear]
+            miss = [dict(weapons="weapon", bows="bow", armor="armor")[g] for g in S.GEAR[s.job] if g not in s.gear]
+            lines.append(("Gear: " + (", ".join(have) if have else "none") + (f" (no {', '.join(miss)} in store)" if miss else ""),
+                          COL["good"] if not miss else COL["gold"]))
         other = sorted(((v[1], v[0], j) for j, v in s.skills.items() if j != s.job and (v[0] > 1 or v[1])), reverse=True)[:3]
         if other:
             lines.append(("Also: " + ", ".join(f"{S.JOB_NAMES[j].lower()} {lv}" + (f" ({st} star)" if st else "") for st, lv, j in other), COL["dim"]))
@@ -1194,7 +1216,9 @@ class Game:
         self.text("What made goods do", (x, y), self.f, COL["gold"])
         y += 20
         for line in (f"Tools: all work x{S.TOOL_BOOST} while you have some", f"Cloth: +1 cozy per {S.CLOTH_COZY} people",
-                     f"Ale: +{S.ALE_COZY} cozy per tavern", "Planks, bricks: buildings and upgrades", "Everything sells for crowns (T)"):
+                     f"Ale: +{S.ALE_COZY} cozy per tavern", "Planks, bricks: buildings and upgrades",
+                     f"Weapons x{S.WEAPON_DAMAGE} guard damage, bows x{S.BOW_DAMAGE} archer damage",
+                     f"Armor: x{S.ARMOR_HP} health for guards and archers", "Everything sells for crowns (T)"):
             self.text(line, (x, y), self.fs, COL["dim"])
             y += 16
 
@@ -1327,14 +1351,16 @@ class Game:
         ov = pygame.Surface((S.SCREEN_W, S.SCREEN_H), pygame.SRCALPHA)
         ov.fill((10, 10, 15, 215))
         self.screen.blit(ov, (0, 0))
-        y = 90
+        y = 90 if len(lines) < 18 else 40
+        lh = min(26, (S.SCREEN_H - y - 70) / max(1, len(lines) - 1))   # long help squeezes to fit
+        font = self.f if lh >= 22 else self.fs
         for i, ln in enumerate(lines):
             if i == 0:
                 self.text(ln, (S.SCREEN_W // 2, y), self.fh, COL["gold"], center=True)
                 y += 50
             else:
-                self.text(ln, (S.SCREEN_W // 2, y), self.f, center=True)
-                y += 26
+                self.text(ln, (S.SCREEN_W // 2, int(y)), font, center=True)
+                y += lh
 
     # ---------------------------------------------------------------- loop
     def run(self):

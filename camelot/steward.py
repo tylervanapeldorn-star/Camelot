@@ -165,7 +165,7 @@ class Steward:
             if not cap:
                 continue
             out = next(iter(rec["out"]))
-            if w.res[out] >= keep.get(out, 0) + 20:            # plenty in store (the rest is sold)
+            if w.res[out] >= keep.get(out, 0) + (2 if out in S.GEAR_GOODS else 20):   # plenty in store (the rest is sold)
                 continue
             spare = all(w.res[g] - (w.upkeep * S.FOOD_SPARE if g == "food" else keep.get(g, 0)) >= v * 3 for g, v in rec["inp"].items())
             if spare:                                          # inputs to spare: full staff
@@ -231,6 +231,14 @@ class Steward:
                 out.append(("weavery", "cloth"))
             if w.pop >= 18 and n("brewery") < 1 and w.count("tavern"):
                 out.append(("brewery", "ale for the tavern"))
+        # arms and armor for the fighters
+        fighters = sum(1 for s in w.settlers if s.job in ("guard", "archer"))
+        if w.tier >= 1 and fighters >= 4 and w.count("range") and w.count("pasture") and w.count("sawmill") and n("fletchery") < 1:
+            out.append(("fletchery", "bows for the archers"))
+        if w.tier >= 2 and fighters >= 6 and w.count("mine") and n("weaponsmith") < 1:
+            out.append(("weaponsmith", "weapons for the guards"))
+        if w.tier >= 2 and fighters >= 8 and w.count("mine") and w.count("weavery") and n("armorsmith") < 1:
+            out.append(("armorsmith", "armor for the fighters"))
         if w.tier >= 3 and n("chapel") < 1:
             out.append(("chapel", "healers"))
         if n("farm") * 2 < w.pop // 3:
@@ -264,6 +272,12 @@ class Steward:
                     clay=40 if w.tier >= 1 else 0, iron=30 if w.tier >= 2 else 0, herbs=15 if w.count("chapel") else 0,
                     planks=30 if w.tier >= 1 else 0, bricks=20 if w.tier >= 2 else 0, tools=10 if w.tier >= 2 else 0,
                     wool=10 if w.count("weavery") else 0, cloth=10 if w.tier >= 2 else 0, ale=10 if w.count("tavern") else 0)
+        for g in S.GEAR_GOODS:                     # arms for every fighter still without, and a couple spare
+            need[g] = w.gear_short(g) + 2
+        if w.count("armorsmith"):
+            need["cloth"] += 4
+        if w.count("weaponsmith") or w.count("armorsmith"):
+            need["iron"] += 10
         for k, v in (w.upgrade_cost() or {}).items():
             if k in need:
                 need[k] += v

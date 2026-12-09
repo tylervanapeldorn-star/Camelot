@@ -89,6 +89,7 @@ class Settler:
         self.job = "idle"
         self.hp = S.SETTLER_HP
         self.max_hp = S.SETTLER_HP
+        self.gear = set()               # arms and armor taken from the stores (S.GEAR)
         self.carry = 0
         self.carry_res = None
         self.timer = 0.0
@@ -1399,17 +1400,18 @@ class World:
                 self.fx("hammer", x=s.x, y=s.y - 8, ttl=0.2)
 
     def update_archer(self, s, dt):
-        ahp = S.ARCHER_HP * self.drill_hp
+        ahp = S.ARCHER_HP * self.drill_hp * (S.ARMOR_HP if "armor" in s.gear else 1.0)
+        bow = (S.BOW_DAMAGE, S.BOW_RANGE) if "bows" in s.gear else (1.0, 0)
         if s.max_hp != ahp:
             s.hp = ahp * s.hp / s.max_hp
             s.max_hp = ahp
         foe = self.nearest_enemy(s.x, s.y, 320)
         if foe:
-            if dist(s.x, s.y, foe.x, foe.y) <= S.ARCHER_RANGE + self.shot_reach:
+            if dist(s.x, s.y, foe.x, foe.y) <= S.ARCHER_RANGE + self.shot_reach + bow[1]:
                 if s.cooldown <= 0:
                     s.cooldown = S.ARCHER_COOLDOWN
                     self.fx("shot", x=s.x, y=s.y - 8, x2=foe.x, y2=foe.y, ttl=0.12)
-                    self.hit_enemy(foe, S.ARCHER_DAMAGE * self.arms_bonus * self.shot_mult * self.skill(s), s.x, s.y)
+                    self.hit_enemy(foe, S.ARCHER_DAMAGE * bow[0] * self.arms_bonus * self.shot_mult * self.skill(s), s.x, s.y)
             else:
                 self.move(s, foe.x, foe.y, S.SETTLER_SPEED, dt)
             return
@@ -1419,7 +1421,7 @@ class World:
                 if s.cooldown <= 0:
                     s.cooldown = S.ARCHER_COOLDOWN
                     self.fx("shot", x=s.x, y=s.y - 8, x2=war.x, y2=war.y, ttl=0.12)
-                    self.rivals.hit(war, S.ARCHER_DAMAGE * self.arms_bonus * self.shot_mult * self.skill(s), s.x, s.y)
+                    self.rivals.hit(war, S.ARCHER_DAMAGE * bow[0] * self.arms_bonus * self.shot_mult * self.skill(s), s.x, s.y)
             else:
                 self.move(s, war.x, war.y, S.SETTLER_SPEED, dt)
             return
@@ -1468,7 +1470,8 @@ class World:
 
     def update_guard(self, s, dt):
         bonus = S.BARRACKS_BONUS if self.count("barracks") else 1.0
-        ghp = S.GUARD_HP * bonus * self.drill_hp
+        ghp = S.GUARD_HP * bonus * self.drill_hp * (S.ARMOR_HP if "armor" in s.gear else 1.0)
+        bonus *= S.WEAPON_DAMAGE if "weapons" in s.gear else 1.0
         if s.max_hp != ghp:
             frac = s.hp / s.max_hp
             s.max_hp = ghp
@@ -1820,6 +1823,9 @@ class World:
             # the unhappiest leave first
             order = sorted(self.settlers, key=lambda o: o.mind.mood + self.rng.uniform(0, 15))
             for s in order[:min(leave, len(self.settlers))]:
+                for g in s.gear:
+                    self.res[g] += 1
+                s.gear.clear()
                 self.settlers.remove(s)
                 self.free_settler(s)
                 self.society.on_leave(s)
@@ -1829,10 +1835,33 @@ class World:
             self.state = "won"
             self.say("Camelot stands. Your people have built a castle.", "good")
 
+    def equip(self):
+        """Fighters take arms and armor from the stores; anyone who changed job hands theirs back."""
+        for s in self.settlers:
+            want = S.GEAR.get(s.job, ())
+            for g in [g for g in s.gear if g not in want]:
+                s.gear.discard(g)
+                self.res[g] += 1
+            for g in want:
+                if g not in s.gear and self.res[g] >= 1:
+                    self.res[g] -= 1
+                    self.used[g] = self.used.get(g, 0) + 1
+                    s.gear.add(g)
+                    word = dict(weapons="a weapon", bows="a bow", armor="armor")[g]
+                    self.fx("text", x=s.x, y=s.y - 18, text=f"+{word}", color=(200, 210, 230), ttl=0.9)
+
+    def gear_short(self, g):
+        """Fighters still without this piece of gear."""
+        return sum(1 for s in self.settlers if g in S.GEAR.get(s.job, ()) and g not in s.gear)
+
     def update(self, dt, move=(0, 0), act=False):
         if self.state != "playing":
             return
         self.time += dt
+        self.equip_t = getattr(self, "equip_t", 0.0) - dt
+        if self.equip_t <= 0:
+            self.equip_t = 1.0
+            self.equip()
         self.phase_t += dt
         # day / night
         if self.phase == "day" and self.phase_t >= S.DAY_LEN:

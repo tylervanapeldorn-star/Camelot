@@ -1,16 +1,29 @@
-"""Headless balance check: a simple bot plays the game and we print how it went.
-Usage: python selftest.py [seconds] [seed]"""
+"""Headless balance check: the colony runs itself and we print how it went.
+Usage: python selftest.py [seconds] [seed] [--manual]
+By default the built-in steward manages jobs and building (only the hall upgrade is pressed here).
+--manual turns the steward off and uses the scripted bot below instead."""
 import sys
 from camelot import settings as S
 from camelot.sim import World
 
 def bot(w):
-    # keep a sensible job mix
+    # keep a sensible job mix that adds up to the population, fighters first
     pop = w.pop
-    w.quota["woodcutter"] = max(1, pop // 3)
-    w.quota["farmer"] = min(2 * w.count("farm"), pop // 3)
-    w.quota["mason"] = pop // 5 if w.tier >= 0 else 0
-    w.quota["guard"] = min(w.guard_slots, pop // 3)
+    left = pop
+    def give(job, n):
+        nonlocal left
+        n = max(0, min(n, left, w.job_cap(job)))
+        w.quota[job] = n
+        left -= n
+    give("guard", pop // 4)
+    give("archer", pop // 6)
+    give("smith", 2)
+    give("healer", 1)
+    give("builder", max(1, pop // 7))
+    give("farmer", min(2 * w.count("farm"), pop // 4))
+    give("hunter", pop // 8)
+    give("mason", pop // 6)
+    give("woodcutter", left)
     cx, cy = w.hall.x, w.hall.y
     import math
     n = len(w.buildings)
@@ -18,20 +31,29 @@ def bot(w):
         a = i * 2.4
         return cx + math.cos(a) * r, cy + math.sin(a) * r
     want = []
-    if w.pop >= w.housing - 1:
+    count = lambda k: w.count(k, sites=True)
+    if w.pop >= w.housing - 1 and count("hut") == w.count("hut"):
         want.append("hut")
-    if w.count("farm") < max(1, w.pop // 4):
+    if count("farm") < max(1, w.pop // 4):
         want.append("farm")
-    if w.tier >= 1 and w.count("tower") < 2 + 2 * w.tier:
+    if w.tier >= 1 and count("tower") < 2 + 2 * w.tier:
         want.append("tower")
-    if w.tier >= 1 and w.count("tavern") < 2:
+    if w.tier >= 1 and count("tavern") < 2:
         want.append("tavern")
-    if w.tier >= 1 and w.count("storehouse") < 1:
+    if w.tier >= 1 and count("storehouse") < 1:
         want.append("storehouse")
-    if w.tier >= 2 and w.count("barracks") < 1:
+    if w.tier >= 2 and count("barracks") < 1:
         want.append("barracks")
-    if w.tier >= 2 and w.count("market") < 1:
+    if w.tier >= 2 and count("market") < 1:
         want.append("market")
+    if w.pop >= 3 and count("lodge") < 1:
+        want.append("lodge")
+    if w.tier >= 1 and count("range") < 1 + w.tier // 2:
+        want.append("range")
+    if w.tier >= 2 and count("forge") < 1:
+        want.append("forge")
+    if w.tier >= 3 and count("chapel") < 1:
+        want.append("chapel")
     for k in want:
         for i in range(60):
             x, y = spot(n * 7 + i, 90 + (i % 10) * 18 + 20 * w.tier)
@@ -44,15 +66,22 @@ def bot(w):
     return (0, 0)
 
 def main():
-    secs = float(sys.argv[1]) if len(sys.argv) > 1 else 1500
-    seed = int(sys.argv[2]) if len(sys.argv) > 2 else 1
+    args = [a for a in sys.argv[1:] if not a.startswith("--")]
+    manual = "--manual" in sys.argv
+    secs = float(args[0]) if len(args) > 0 else 1500
+    seed = int(args[1]) if len(args) > 1 else 1
     w = World(seed)
+    if manual:
+        w.steward.auto_jobs = w.steward.auto_build = False
     dt = 1 / 30
     t = 0
     nxt = 0
     while t < secs and w.state == "playing":
         if t >= nxt:
-            bot(w)
+            if manual:
+                bot(w)
+            elif not w.upgrade_error():
+                w.upgrade()
             nxt += 2
         # leader auto-gather near hall: teleport-free simple behaviour (stand still, fight)
         w.update(dt, (0, 0), False)
@@ -62,4 +91,5 @@ def main():
                   f"res={w.res} enemies={len(w.enemies)} hallhp={int(w.hall.hp)}")
     print("RESULT:", w.state, "day", w.day, "tier", S.TIERS[w.tier]["name"], "stats", w.stats)
 
-main()
+if __name__ == "__main__":
+    main()

@@ -5,14 +5,14 @@ WORLD_W, WORLD_H = 2600, 2000
 FPS = 60
 
 TOP_BAR = 34
-BOTTOM_BAR = 74
+BOTTOM_BAR = 92
 SIDE_PANEL = 230
 
 DAY_LEN = 110.0      # seconds of daylight
 NIGHT_LEN = 40.0    # minimum seconds of night (raids must also be cleared)
 
-RESOURCES = ("wood", "stone", "food", "gold")
-START_RESOURCES = dict(wood=0, stone=0, food=10, gold=0)
+RESOURCES = ("wood", "stone", "food", "gold", "crowns")   # crowns: the coin every community accepts (trade)
+START_RESOURCES = dict(wood=0, stone=0, food=10, gold=0, crowns=0)
 
 # ---- Settlement tiers -------------------------------------------------------
 TIERS = [
@@ -25,33 +25,42 @@ TIERS = [
 ]
 
 # ---- Buildings ---------------------------------------------------------------
-# key: hotkey number. tier: settlement tier needed to unlock.
+# key: hotkey. tier: settlement tier needed to unlock. Order here is the order in the build bar.
 BUILDINGS = {
-    "hut":        dict(name="Hut",        key=1, size=(46, 40), cost=dict(wood=15),                     hp=150, tier=0, housing=3,
+    "hut":        dict(name="Hut",        key="1", build=8, size=(46, 40), cost=dict(wood=15),                     hp=150, tier=0, housing=3,
                        color=(150, 110, 70), desc="Houses 3 settlers"),
-    "farm":       dict(name="Farm",       key=2, size=(84, 60), cost=dict(wood=20),                     hp=120, tier=0, workers=2,
+    "farm":       dict(name="Farm",       key="2", build=10, size=(84, 60), cost=dict(wood=20),                     hp=120, tier=0, workers=2,
                        color=(170, 150, 60), desc="2 farmers grow food"),
-    "palisade":   dict(name="Palisade",   key=3, size=(28, 28), cost=dict(wood=4),                      hp=220, tier=0, wall=True,
+    "palisade":   dict(name="Palisade",   key="3", build=1.5, size=(28, 28), cost=dict(wood=4),                      hp=220, tier=0, wall=True,
                        color=(120, 85, 50), desc="Wooden wall. Drag to paint"),
-    "tower":      dict(name="Tower", key=4, size=(36, 36), cost=dict(wood=40, stone=20),           hp=320, tier=1,
+    "tower":      dict(name="Tower", key="4", build=16, size=(36, 36), cost=dict(wood=40, stone=20),           hp=320, tier=1,
                        color=(110, 100, 90), range=270, damage=14, rate=1.1, desc="Shoots raiders"),
-    "storehouse": dict(name="Storehouse", key=5, size=(56, 44), cost=dict(wood=40, stone=10),           hp=200, tier=1,
+    "storehouse": dict(name="Storehouse", key="5", build=12, size=(56, 44), cost=dict(wood=40, stone=10),           hp=200, tier=1,
                        color=(130, 95, 60), desc="Drop-off point for gatherers"),
-    "tavern":     dict(name="Tavern",     key=6, size=(60, 48), cost=dict(wood=70, stone=30, gold=10),  hp=200, tier=1,
+    "tavern":     dict(name="Tavern",     key="6", build=18, size=(60, 48), cost=dict(wood=70, stone=30, gold=10),  hp=200, tier=1,
                        color=(160, 80, 50), desc="Word spreads: settlers arrive faster"),
-    "barracks":   dict(name="Barracks",   key=7, size=(72, 50), cost=dict(wood=80, stone=40, gold=20),  hp=300, tier=2,
+    "barracks":   dict(name="Barracks",   key="7", build=22, size=(72, 50), cost=dict(wood=80, stone=40, gold=20),  hp=300, tier=2,
                        color=(120, 60, 60), desc="+4 guard slots, tougher guards"),
-    "market":     dict(name="Market",     key=8, size=(64, 50), cost=dict(wood=60, stone=30),           hp=200, tier=2,
+    "market":     dict(name="Market",     key="8", build=18, size=(64, 50), cost=dict(wood=60, stone=30),           hp=200, tier=2,
                        color=(180, 140, 40), desc="+1 gold per settler each dawn"),
-    "stonewall":  dict(name="Stone Wall", key=9, size=(28, 28), cost=dict(stone=6),                     hp=700, tier=3, wall=True,
+    "stonewall":  dict(name="Stone Wall", key="9", build=3, size=(28, 28), cost=dict(stone=6),                     hp=700, tier=3, wall=True,
                        color=(140, 140, 150), desc="Strong wall. Drag to paint"),
+    "lodge":      dict(name="Hunting Lodge", key="0", build=10, size=(52, 42), cost=dict(wood=25),               hp=140, tier=0, workers=2,
+                       color=(115, 90, 55), desc="2 hunters bring back game for food"),
+    "range":      dict(name="Archery Range", key="B", build=16, size=(70, 46), cost=dict(wood=60, stone=10),     hp=220, tier=1,
+                       color=(140, 120, 70), desc="+3 archer slots. Archers shoot from range"),
+    "forge":      dict(name="Forge",      key="F", build=20, size=(56, 46), cost=dict(wood=60, stone=60, gold=20), hp=260, tier=2, workers=2,
+                       color=(90, 80, 80), desc="2 smiths: each gives +15% damage to guards, archers, towers"),
+    "chapel":     dict(name="Chapel",     key="C", build=24, size=(54, 62), cost=dict(wood=80, stone=120, gold=60), hp=300, tier=3,
+                       color=(200, 195, 175), desc="+2 healer slots. Healers mend the wounded"),
 }
 WALL_GRID = 28
 
 # ---- People ------------------------------------------------------------------
-JOBS = ("woodcutter", "mason", "farmer", "guard")
+JOBS = ("woodcutter", "builder", "mason", "farmer", "hunter", "smith", "guard", "archer", "healer")
 JOB_COLORS = dict(idle=(220, 220, 200), woodcutter=(90, 170, 70), mason=(150, 150, 170),
-                  farmer=(230, 200, 80), guard=(70, 120, 220))
+                  farmer=(230, 200, 80), guard=(70, 120, 220), builder=(225, 130, 55),
+                  hunter=(120, 150, 60), smith=(120, 110, 120), archer=(60, 160, 170), healer=(235, 235, 245))
 JOB_RESOURCE = dict(woodcutter="wood", mason="stone", farmer="food")
 GATHER_TIME = dict(wood=0.7, stone=0.9, food=0.6)   # seconds per unit
 CARRY = 5
@@ -66,6 +75,27 @@ BARRACKS_SLOTS = 4
 BARRACKS_BONUS = 1.5
 FOOD_PER_SETTLER = 2       # eaten each dawn
 TAX_PER_SETTLER = 1        # gold each dawn
+
+# Construction: placed buildings start as sites that builders (and the leader) work on.
+# Each building's "build" value is seconds of work for one builder.
+BUILDER_RATE = 1.0         # work-seconds per second per builder
+LEADER_BUILD_RATE = 1.5    # the leader builds a bit faster (hold SPACE next to a site)
+SITE_START_HP = 0.2        # a fresh site has this fraction of its finished hp
+REPAIR_RATE = 10           # hp per second a builder restores when no sites are waiting
+BUILD_REACH = 14           # how close (to the edge) a builder must stand to work
+
+# Jobs that need a building: slots per building (the job's cap is the sum)
+JOB_SLOTS = dict(hunter=("lodge", 2), smith=("forge", 2), archer=("range", 3), healer=("chapel", 2))
+HUNT_TIME = 3.0            # seconds spent hunting out past the border
+HUNT_FOOD = 4              # food per trip
+SMITH_BONUS = 0.15         # damage bonus per working smith
+SMITH_MAX = 4              # most smiths that count
+ARCHER_HP = 60
+ARCHER_DAMAGE = 8
+ARCHER_RANGE = 175
+ARCHER_COOLDOWN = 1.0
+HEAL_RATE = 8              # hp per second
+HEAL_REACH = 30
 
 LEADER_SPEED = 190
 LEADER_HP = 140
@@ -106,3 +136,45 @@ SETTLER_NAMES = (
     "Joan Kay Leofric Lyra Mabel Merrin Nell Osric Percy Quinn Rowan Sabine Tamsin Ulric Wat Wynn Yara "
     "Agnes Bors Ector Isolde Lamorak Lionel Lynet Maud Orla Piers Rhys Tristan Una Wulf"
 ).split()
+
+# ---- Personality & relationships (background simulation, see camelot/social.py) ----
+TRAITS = ("bravery", "diligence", "sociability", "temper", "loyalty", "curiosity")
+QUIRKS = ("early riser", "storyteller", "glutton", "pious", "greedy", "gentle", "stubborn", "homesick",
+          "jester", "worrier", "dreamer", "stern")
+SOCIAL_TICK = 1.0          # seconds between social updates
+SOCIAL_RANGE = 70          # settlers closer than this can interact
+KIN_CHANCE = 0.25          # chance a newcomer is kin of someone already here
+FRIEND_AT = 40             # affinity thresholds (-100..100)
+CLOSE_FRIEND_AT = 70
+PARTNER_AT = 75
+RIVAL_AT = -40
+GRIEF_DECAY = 0.5          # grief points lost per second
+MEMORY_LEN = 8             # remembered events per settler
+
+# ---- Steward: automatic jobs and building from the colony's needs (camelot/steward.py) ----
+STEWARD_JOBS_EVERY = 4.0   # seconds between job reviews
+STEWARD_BUILD_EVERY = 5.0  # seconds between building reviews
+STEWARD_MAX_SITES = 2      # don't start a new building while this many sites wait
+DEFENSE_SHARE = 0.25       # share of settlers kept as guards/archers by day...
+DEFENSE_SHARE_RAID = 0.45  # ...and when a raid is coming or under way
+
+# ---- Stuck failsafe (World.watchdog) ----
+STUCK_CHECK = 3.0          # seconds between checks
+STUCK_WALK = 200           # walked at least this far since the last check (most of the time)...
+STUCK_NET = 12             # ...but ended up less than this from where it started = stuck
+LEADER_HOME_COOLDOWN = 20  # seconds between uses of "return to the hall" (X)
+
+# ---- Trade with neighbouring communities (camelot/trade.py) ----
+# Crowns are the shared currency of the realm: every community takes them. Sell goods for crowns,
+# buy goods with crowns. Caravans visit by day; a finished Market lets you trade any time.
+TRADE_GOODS = ("wood", "stone", "food", "gold")
+BASE_PRICE = dict(wood=1.0, stone=1.6, food=1.2, gold=5.0)   # crowns per unit, before demand
+BUY_MARKUP = 1.3           # buying costs this much more than selling earns
+TRADE_LOT = 10             # units per trade
+SATURATION = 0.05          # each lot sold lowers that town's demand by this share (buying raises it)
+DEMAND_RECOVERY = 0.5      # each dawn, demand moves this share of the way back to normal
+NEIGHBOUR_COUNT = 3
+NEIGHBOUR_NAMES = ("Ashford", "Brackenmoor", "Cairnwick", "Dunmere", "Elmstead", "Fernhollow",
+                   "Greywater", "Harrowgate", "Ivybridge", "Kestrel Hill")
+CARAVAN_STAY = 50          # seconds a caravan waits at your hall
+CARAVAN_CHANCE = 0.7       # chance a caravan comes on a given day (from day 2)

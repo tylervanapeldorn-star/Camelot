@@ -9,9 +9,15 @@ Start with nothing, grow a camp into a castle, and defend it with the people who
 ## Controls
 - WASD / arrows: move your leader (auto-attacks foes in reach)
 - Hold SPACE: gather from nearby trees, rocks and berries
-- 1-9 or click the bottom bar: choose a building, click to place, right-click a building to remove it. Drag to paint walls.
-- Jobs panel (right): set how many woodcutters, masons, farmers and guards you want. New settlers fill the gaps.
-- U: upgrade the settlement. TAB: game speed. P: pause. H: help. R: restart after a win or loss.
+- 1-9, 0, B, F, C or click the bottom bar: choose a building, click to place a construction site, right-click a building to remove it (cancelling an unfinished site refunds it in full). Drag to paint walls.
+- Builders walk to sites and build them over time; a site does nothing until it's finished. With no sites waiting they repair damaged buildings, then cut wood. Hold SPACE next to a site to build it yourself.
+- Jobs panel (right): set how many woodcutters, builders, masons, farmers, hunters, smiths, guards, archers and healers you want. New settlers fill the gaps. Hover a job to see what it does.
+- Hunters need a Hunting Lodge, archers an Archery Range, smiths a Forge (they boost all damage) and healers a Chapel.
+- Mouse wheel or +/-: zoom. TAB or the x1/x2/x4/x8 buttons: game speed.
+- J / G: auto jobs / auto build on or off. By default a steward sets jobs from what the colony needs (food, sites, raids, wounded, wood and stone) and places the buildings it is short of. Settlers are matched to jobs by personality. Pressing a job's +/- takes over jobs by hand.
+- T: trade. Crowns are the coin every community accepts: sell goods to neighbouring communities for crowns and buy what you lack. Caravans visit by day; a Market lets you trade any time. Prices move with supply and demand, and trading improves relations. With auto build on, the steward also sells surpluses and buys shortages.
+- X: return to the hall if you get boxed in. A watchdog also frees settlers and raiders who are stuck.
+- U: upgrade the settlement (always your call). P: pause. H: help. R: restart after a win or loss.
 
 ## Loop
 Gather -> build huts so settlers arrive (and feed them) -> upgrade Camp > Township > Village > Town > Stronghold > Castle
@@ -20,5 +26,8 @@ Gather -> build huts so settlers arrive (and feed them) -> upgrade Camp > Townsh
 ## Layout
 - camelot/settings.py: every tunable number (costs, tiers, enemies)
 - camelot/sim.py: game simulation, no graphics
+- camelot/social.py: settler personalities, moods and relationships (background; only famine departures use it so far)
 - main.py: pygame rendering and input
-- selftest.py: headless bot run for balance checks; smoke_ui.py: render check
+- camelot/trade.py: neighbouring communities, crowns, caravans and prices
+- camelot/steward.py: automatic jobs and building from the colony's needs
+- selftest.py: headless run for balance checks (steward plays; --manual uses the scripted bot); smoke_ui.py: render check

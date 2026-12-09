@@ -1,0 +1,153 @@
+"""Neighbouring communities and the crown, a currency they all accept.
+
+Each neighbour has a size, a direction, a relationship with you and a demand for each good: they pay
+more for what they lack. Selling a lot floods their market a little (lower price next time), buying
+drains it (higher price); demand recovers each dawn. Every trade improves relations, and better
+relations mean better prices. Caravans from a neighbour visit by day and wait at your hall; a
+finished Market lets you trade with any neighbour at any time.
+
+Relations are also a building block for later (alliances, tribute, calls for aid).
+"""
+import math
+
+from . import settings as S
+
+
+class Community:
+    def __init__(self, rng, name, angle):
+        self.name = name
+        self.angle = angle                       # direction from your hall (caravans come from here)
+        self.size = rng.randint(20, 70)
+        self.relation = rng.randint(25, 50)      # 0..100
+        # what they lack (>1, pay more) or have plenty of (<1, pay less)
+        self.home = {g: round(rng.uniform(0.6, 1.5), 2) for g in S.TRADE_GOODS}
+        self.demand = dict(self.home)
+        self.traded = 0                          # crowns of business done with you
+
+    def price_factor(self):
+        """Relations shift prices by up to 10% either way."""
+        return 0.9 + 0.2 * self.relation / 100
+
+    def sell_price(self, good):
+        """Crowns they pay you per unit."""
+        return S.BASE_PRICE[good] * self.demand[good] * self.price_factor()
+
+    def buy_price(self, good):
+        """Crowns you pay them per unit."""
+        return S.BASE_PRICE[good] * self.demand[good] * S.BUY_MARKUP * (2.0 - self.price_factor())
+
+    def lot_sell(self, good):
+        return max(1, round(self.sell_price(good) * S.TRADE_LOT))
+
+    def lot_buy(self, good):
+        return max(1, round(self.buy_price(good) * S.TRADE_LOT))
+
+
+class Caravan:
+    def __init__(self, community, x, y):
+        self.community = community
+        self.x, self.y = x, y
+        self.stay = S.CARAVAN_STAY
+        self.state = "arriving"                  # arriving | trading | leaving
+
+
+class Trade:
+    def __init__(self, world):
+        self.w = world
+        rng = world.rng
+        names = list(S.NEIGHBOUR_NAMES)
+        rng.shuffle(names)
+        base = rng.random() * math.tau
+        self.communities = [Community(rng, names[i], base + i * math.tau / S.NEIGHBOUR_COUNT + rng.uniform(-0.4, 0.4))
+                            for i in range(S.NEIGHBOUR_COUNT)]
+        self.caravan = None
+        self.caravan_at = None                   # time of day the next caravan arrives
+        self.ledger = []                         # (time, text), not shown in the UI
+
+    # ------------------------------------------------------------ availability
+    @property
+    def has_market(self):
+        return self.w.count("market") > 0
+
+    def partners(self):
+        """Communities you can trade with right now."""
+        if self.has_market:
+            return list(self.communities)
+        if self.caravan and self.caravan.state == "trading":
+            return [self.caravan.community]
+        return []
+
+    # ------------------------------------------------------------ trading
+    def sell(self, c, good):
+        w = self.w
+        if c not in self.partners():
+            return "No one to trade with"
+        n = min(S.TRADE_LOT, int(w.res[good]))
+        if n <= 0:
+            return f"No {good} to sell"
+        crowns = max(1, round(c.sell_price(good) * n))
+        w.res[good] -= n
+        w.res["crowns"] += crowns
+        c.demand[good] *= 1 - S.SATURATION
+        self._done(c, crowns, f"sold {n} {good} to {c.name} for {crowns} crowns")
+        return None
+
+    def buy(self, c, good):
+        w = self.w
+        if c not in self.partners():
+            return "No one to trade with"
+        crowns = c.lot_buy(good)
+        if w.res["crowns"] < crowns:
+            return "Not enough crowns"
+        w.res["crowns"] -= crowns
+        w.res[good] += S.TRADE_LOT
+        c.demand[good] *= 1 + S.SATURATION
+        self._done(c, crowns, f"bought {S.TRADE_LOT} {good} from {c.name} for {crowns} crowns")
+        return None
+
+    def _done(self, c, crowns, text):
+        c.traded += crowns
+        c.relation = min(100, c.relation + 1)
+        self.ledger.append((self.w.time, text))
+        del self.ledger[:-60]
+
+    # ------------------------------------------------------------ time
+    def dawn(self):
+        for c in self.communities:
+            for g in S.TRADE_GOODS:
+                c.demand[g] += (c.home[g] - c.demand[g]) * S.DEMAND_RECOVERY
+        w = self.w
+        if w.day >= 2 and w.rng.random() < S.CARAVAN_CHANCE:
+            self.caravan_at = w.rng.uniform(10, S.DAY_LEN * 0.5)
+        else:
+            self.caravan_at = None
+
+    def update(self, dt):
+        w = self.w
+        if self.caravan_at is not None and w.phase == "day" and w.phase_t >= self.caravan_at:
+            self.caravan_at = None
+            c = w.rng.choice(self.communities)
+            r = w.radius + 300
+            self.caravan = Caravan(c, w.hall.x + math.cos(c.angle) * r, w.hall.y + math.sin(c.angle) * r)
+            self.caravan.x = max(30, min(S.WORLD_W - 30, self.caravan.x))
+            self.caravan.y = max(30, min(S.WORLD_H - 30, self.caravan.y))
+            w.say(f"A caravan from {c.name} is on its way. Trade with crowns (T).", "good")
+        cv = self.caravan
+        if cv is None:
+            return
+        hall = w.hall
+        spot = (hall.x + math.cos(cv.community.angle) * (hall.w / 2 + 50),
+                hall.y + math.sin(cv.community.angle) * (hall.h / 2 + 50))
+        if cv.state == "arriving":
+            if w.move(cv, *spot, 70, dt):
+                cv.state = "trading"
+        elif cv.state == "trading":
+            cv.stay -= dt
+            if cv.stay <= 0 or w.phase == "night" or w.nearest_enemy(cv.x, cv.y, 200):
+                cv.state = "leaving"
+                w.say(f"The {cv.community.name} caravan moves on.", "info")
+        else:
+            a = cv.community.angle
+            if w.move(cv, hall.x + math.cos(a) * 1600, hall.y + math.sin(a) * 1600, 90, dt) or \
+                    not (0 < cv.x < S.WORLD_W and 0 < cv.y < S.WORLD_H):
+                self.caravan = None

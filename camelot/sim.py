@@ -3,6 +3,9 @@ import math
 import random
 
 from . import settings as S
+from .social import Society
+from .steward import Steward
+from .trade import Trade
 
 
 def dist(ax, ay, bx, by):
@@ -17,7 +20,7 @@ def rect_circle_dist(rect, x, y):
 
 
 class Building:
-    def __init__(self, kind, x, y, hp=None):
+    def __init__(self, kind, x, y, hp=None, site=False):
         spec = S.BUILDINGS.get(kind)
         self.kind = kind
         self.x, self.y = x, y
@@ -26,10 +29,20 @@ class Building:
         self.hp = self.max_hp
         self.cooldown = 0.0
         self.workers = []   # farm: assigned farmers
+        # construction: a site does nothing until builders finish it
+        self.work = spec.get("build", 0) if (spec and site) else 0
+        self.progress = 0.0
+        self.built = not self.work
+        if not self.built:
+            self.hp = self.max_hp * S.SITE_START_HP
 
     @property
     def rect(self):
         return (self.x - self.w / 2, self.y - self.h / 2, self.w, self.h)
+
+    @property
+    def build_frac(self):
+        return 1.0 if self.built else self.progress / self.work
 
     @property
     def is_wall(self):
@@ -52,7 +65,13 @@ class Node:
 
 
 class Settler:
+    _next_id = 1
+
     def __init__(self, x, y, name):
+        self.id = Settler._next_id
+        Settler._next_id += 1
+        self.mind = None        # personality and relationships, set by Society.on_join
+        self.kin_of = None
         self.x, self.y = x, y
         self.name = name
         self.job = "idle"
@@ -62,6 +81,9 @@ class Settler:
         self.carry_res = None
         self.timer = 0.0
         self.target = None
+        self.retarget = 0.0
+        self.phase = None       # hunter trip stage: None | out | hunt | back
+        self.working = False    # smith standing at the forge
         self.hidden = False
         self.cooldown = 0.0
         self.wander = (x, y)
@@ -71,6 +93,72 @@ class Settler:
     @property
     def alive(self):
         return self.hp > 0
+
+
+class Builder:
+    """Job logic for settlers whose job is "builder".
+
+    Priority: finish construction sites (nearest first, spreading builders out),
+    then repair damaged buildings, otherwise help out by cutting wood."""
+
+    def __init__(self, world):
+        self.w = world
+
+    def pick_site(self, s):
+        w = self.w
+        sites = w.sites()
+        if not sites:
+            return None
+        crew = {}
+        for o in w.settlers:
+            if o is not s and o.job == "builder" and isinstance(o.target, Building):
+                crew[id(o.target)] = crew.get(id(o.target), 0) + 1
+        # nearest site, but a site that already has builders counts as further away
+        return min(sites, key=lambda b: dist(s.x, s.y, b.x, b.y) + 220 * crew.get(id(b), 0))
+
+    def pick_repair(self, s):
+        w = self.w
+        hurt = [b for b in w.buildings if b.built and b.hp < b.max_hp]
+        if not hurt:
+            return None
+        return min(hurt, key=lambda b: dist(s.x, s.y, b.x, b.y) * (b.hp / b.max_hp + 0.2))
+
+    def update(self, s, dt):
+        w = self.w
+        t = s.target if isinstance(s.target, Building) and s.target in w.buildings else None
+        if t is not None and t.built and t.hp >= t.max_hp:
+            t = None
+        s.retarget -= dt
+        # stick with an unfinished site once chosen; otherwise look again now and then
+        if (s.retarget <= 0 and (t is None or t.built)) or (t is None and isinstance(s.target, Building)):
+            s.retarget = 2.0
+            t = self.pick_site(s) or self.pick_repair(s)
+            if t is not None and s.carry:
+                # drop off any wood first
+                s.target, s.timer = None, -1
+                w.update_gatherer(s, "wood", dt)
+                return
+            s.target = t
+        if t is None:
+            w.update_gatherer(s, "wood", dt)
+            return
+        if rect_circle_dist(t.rect, s.x, s.y) > S.BUILD_REACH:
+            # walk to the side of the building nearest to us
+            r = t.rect
+            tx = max(r[0] - 6, min(s.x, r[0] + r[2] + 6))
+            ty = max(r[1] - 6, min(s.y, r[1] + r[3] + 6))
+            if tx == s.x and ty == s.y:
+                tx, ty = t.x, r[1] + r[3] + 6
+            w.move(s, tx, ty, S.SETTLER_SPEED, dt)
+            return
+        if not t.built:
+            w.add_build_work(t, S.BUILDER_RATE * dt)
+            s.timer += dt
+            if s.timer >= 0.6:
+                s.timer = 0
+                w.fx("hammer", x=s.x, y=s.y - 8, ttl=0.2)
+        else:
+            t.hp = min(t.max_hp, t.hp + S.REPAIR_RATE * dt)
 
 
 class Leader:
@@ -101,6 +189,7 @@ class Enemy:
         self.cooldown = random.random()
         self.target = None
         self.retarget = 0.0
+        self.walked = 0.0       # distance moved since the last stuck check
 
     @property
     def alive(self):
@@ -116,9 +205,16 @@ class World:
         self.buildings = [self.hall]
         self.settlers, self.enemies, self.nodes = [], [], []
         self.leader = Leader(cx, cy + 90)
+        self.watch_t = S.STUCK_CHECK
+        self.home_t = 0.0             # cooldown for leader_home()
         self.res = dict(S.START_RESOURCES)
         self.tier = 0
-        self.quota = dict(woodcutter=1, mason=0, farmer=0, guard=0)
+        self.quota = {j: 0 for j in S.JOBS}
+        self.quota.update(woodcutter=1, builder=1)
+        self.builders = Builder(self)
+        self.society = Society(self)
+        self.steward = Steward(self)
+        self.trade = Trade(self)
         self.time = 0.0
         self.phase = "day"
         self.phase_t = 0.0
@@ -174,8 +270,12 @@ class World:
     def radius(self):
         return self.tier_spec["radius"]
 
-    def count(self, kind):
-        return sum(1 for b in self.buildings if b.kind == kind)
+    def count(self, kind, sites=False):
+        """Finished buildings of a kind (pass sites=True to include ones still being built)."""
+        return sum(1 for b in self.buildings if b.kind == kind and (b.built or sites))
+
+    def sites(self):
+        return [b for b in self.buildings if not b.built]
 
     @property
     def housing(self):
@@ -189,6 +289,21 @@ class World:
     def guard_slots(self):
         return S.GUARD_BASE_SLOTS + S.BARRACKS_SLOTS * self.count("barracks") + 2 * self.tier
 
+    def job_cap(self, job):
+        """Most settlers a job can take: guards by guard slots, building jobs by their buildings."""
+        if job == "guard":
+            return self.guard_slots
+        if job in S.JOB_SLOTS:
+            kind, n = S.JOB_SLOTS[job]
+            return n * self.count(kind)
+        return 99
+
+    @property
+    def arms_bonus(self):
+        """Damage multiplier from smiths working at forges."""
+        smiths = sum(1 for s in self.settlers if s.job == "smith" and s.working)
+        return 1.0 + S.SMITH_BONUS * min(S.SMITH_MAX, smiths)
+
     def can_afford(self, cost):
         return all(self.res[k] >= v for k, v in cost.items())
 
@@ -197,7 +312,7 @@ class World:
             self.res[k] -= v
 
     def dropoffs(self):
-        return [b for b in self.buildings if b.kind in ("hall", "storehouse")]
+        return [b for b in self.buildings if b.kind in ("hall", "storehouse") and b.built]
 
     def nearest_dropoff(self, x, y):
         return min(self.dropoffs(), key=lambda b: dist(x, y, b.x, b.y))
@@ -238,6 +353,12 @@ class World:
         for n in self.nodes:
             if n.alive and rect_circle_dist(rect, n.x, n.y) < n.radius:
                 return "Blocked by resource"
+        L = self.leader
+        if L.alive and rect_circle_dist(rect, L.x, L.y) < 12:
+            return "You're standing there"
+        for e in self.enemies:
+            if rect_circle_dist(rect, e.x, e.y) < e.radius + 2:
+                return "Someone is in the way"
         return None
 
     def snap(self, kind, x, y):
@@ -252,18 +373,37 @@ class World:
         if err:
             return err
         self.pay(S.BUILDINGS[kind]["cost"])
-        self.buildings.append(Building(kind, x, y))
+        self.buildings.append(Building(kind, x, y, site=True))
         self.fx("puff", x=x, y=y)
-        if kind == "hut":
-            self.say("A hut goes up. Room for 3 more settlers.")
         return None
+
+    def add_build_work(self, b, amount):
+        """Push a construction site forward; finishes it when the work is done."""
+        if b.built:
+            return
+        step = min(amount, b.work - b.progress)
+        b.progress += step
+        b.hp = min(b.max_hp, b.hp + b.max_hp * (1 - S.SITE_START_HP) * step / b.work)
+        if b.progress >= b.work - 1e-6:
+            self.finish_building(b)
+
+    def finish_building(self, b):
+        b.built = True
+        b.progress = b.work
+        self.fx("puff", x=b.x, y=b.y)
+        spec = S.BUILDINGS[b.kind]
+        if b.kind == "hut":
+            self.say("A hut is finished. Room for 3 more settlers.")
+        elif not spec.get("wall"):
+            self.say(f"The {spec['name'].lower()} is finished.", "good")
 
     def demolish(self, b):
         if b is self.hall or b not in self.buildings:
             return
         cost = S.BUILDINGS[b.kind]["cost"]
         for k, v in cost.items():
-            self.res[k] += v // 2
+            # cancelling an unfinished site gives everything back
+            self.res[k] += v if not b.built else v // 2
         self.remove_building(b)
 
     def remove_building(self, b):
@@ -312,7 +452,8 @@ class World:
         return None
 
     def set_quota(self, job, delta):
-        cap = self.guard_slots if job == "guard" else 99
+        self.steward.auto_jobs = False      # the player takes charge of jobs
+        cap = self.job_cap(job)
         self.quota[job] = max(0, min(cap, self.quota[job] + delta))
         self.assign_t = 0
 
@@ -324,27 +465,50 @@ class World:
         s = Settler(x, y, name)
         self.settlers.append(s)
         self.stats["settlers"] += 1
+        s.kin_of = self.society.on_join(s)
         return s
 
     def arrival_interval(self):
         v = S.ARRIVAL_BASE - 3.0 * self.tier - 5.0 * self.count("tavern")
         return max(S.ARRIVAL_MIN, v)
 
+    def job_fit(self, s, job):
+        """How well a settler suits a job, from their personality."""
+        m = s.mind
+        if m is None:
+            return 0.0
+        t = m.traits
+        fit = 2.0 if job == m.likes else (-2.0 if job == m.dislikes else 0.0)
+        if job in ("guard", "archer"):
+            fit += 2.0 * t["bravery"] + 0.5 * t["loyalty"]
+        elif job in ("builder", "mason", "woodcutter", "smith"):
+            fit += 1.5 * t["diligence"]
+        elif job in ("hunter",):
+            fit += t["curiosity"] + 0.5 * t["bravery"]
+        elif job == "healer":
+            fit += t["sociability"] + (1.0 - t["temper"])
+        elif job == "farmer":
+            fit += t["diligence"] + 0.5 * (1.0 - t["curiosity"])
+        return fit
+
     def assign_jobs(self):
         by = {j: [s for s in self.settlers if s.job == j] for j in S.JOBS}
         for j in S.JOBS:
-            cap = self.guard_slots if j == "guard" else 99
+            cap = self.job_cap(j)
             want = min(self.quota[j], cap)
+            if len(by[j]) > want:
+                by[j].sort(key=lambda o: self.job_fit(o, j), reverse=True)   # least suited go first
             while len(by[j]) > want:
                 s = by[j].pop()
                 self.free_settler(s)
                 s.job = "idle"
         idle = [s for s in self.settlers if s.job == "idle"]
         for j in S.JOBS:
-            cap = self.guard_slots if j == "guard" else 99
+            cap = self.job_cap(j)
             want = min(self.quota[j], cap)
             while len(by[j]) < want and idle:
-                s = idle.pop()
+                s = max(idle, key=lambda o: self.job_fit(o, j))           # best suited first
+                idle.remove(s)
                 s.job = j
                 s.target = None
                 s.timer = 0
@@ -356,6 +520,8 @@ class World:
                 b.workers.remove(s)
         s.target = None
         s.carry = 0
+        s.phase = None
+        s.working = False
 
     def move(self, e, tx, ty, speed, dt):
         d = dist(e.x, e.y, tx, ty)
@@ -364,6 +530,7 @@ class World:
         step = min(d, speed * dt)
         e.x += (tx - e.x) / d * step
         e.y += (ty - e.y) / d * step
+        e.walked = getattr(e, "walked", 0.0) + step
         return step >= d - 0.01
 
     def update_settler(self, s, dt):
@@ -371,7 +538,7 @@ class World:
         hall = self.hall
         enemies_near = self.nearest_enemy(s.x, s.y, 130)
         # civilians run for the hall when raiders get close
-        if s.job != "guard":
+        if s.job not in ("guard", "archer"):
             if s.hidden:
                 if not self.nearest_enemy(hall.x, hall.y, 260):
                     s.hidden = False
@@ -385,10 +552,20 @@ class World:
                 return
         if s.job == "guard":
             self.update_guard(s, dt)
+        elif s.job == "builder":
+            self.builders.update(s, dt)
         elif s.job in ("woodcutter", "mason"):
             self.update_gatherer(s, S.JOB_RESOURCE[s.job], dt)
         elif s.job == "farmer":
             self.update_farmer(s, dt)
+        elif s.job == "hunter":
+            self.update_hunter(s, dt)
+        elif s.job == "smith":
+            self.update_smith(s, dt)
+        elif s.job == "archer":
+            self.update_archer(s, dt)
+        elif s.job == "healer":
+            self.update_healer(s, dt)
         else:
             self.update_idle(s, dt)
 
@@ -436,14 +613,25 @@ class World:
             self.nodes.remove(node)
             self.fx("puff", x=node.x, y=node.y)
 
-    def update_farmer(self, s, dt):
-        farm = s.target if isinstance(s.target, Building) and s.target in self.buildings else None
-        if farm is None:
-            for b in self.buildings:
-                if b.kind == "farm" and len(b.workers) < 2:
-                    b.workers.append(s)
-                    farm = s.target = b
+    def workplace(self, s, kind):
+        """The finished building of this kind the settler works at, claiming a free slot if needed."""
+        b = s.target if isinstance(s.target, Building) and s.target in self.buildings else None
+        if b is None:
+            slots = S.BUILDINGS[kind].get("workers", 2)
+            for c in self.buildings:
+                if c.kind == kind and c.built and len(c.workers) < slots:
+                    c.workers.append(s)
+                    b = s.target = c
                     break
+        return b
+
+    def work_spot(self, b, s):
+        """Where a worker stands: left or right of the building's front."""
+        i = b.workers.index(s) if s in b.workers else 0
+        return b.x + (-14 if i == 0 else 14), b.y + b.h / 2 + 8
+
+    def update_farmer(self, s, dt):
+        farm = self.workplace(s, "farm")
         if farm is None:
             self.update_gatherer(s, "food", dt)
             return
@@ -453,6 +641,92 @@ class World:
                 s.timer = 0
                 self.res["food"] += 1
                 self.fx("text", x=s.x, y=s.y - 14, text="+1 food", color=(230, 200, 80), ttl=0.8)
+
+    def update_hunter(self, s, dt):
+        lodge = self.workplace(s, "lodge")
+        if lodge is None:
+            self.update_gatherer(s, "food", dt)
+            return
+        if s.phase is None:
+            # head out past the border to hunt
+            a = self.rng.random() * math.tau
+            r = self.radius + self.rng.uniform(80, 260)
+            s.wander = (max(40, min(S.WORLD_W - 40, self.hall.x + math.cos(a) * r)),
+                        max(40, min(S.WORLD_H - 40, self.hall.y + math.sin(a) * r)))
+            s.phase, s.timer = "out", 0
+        if s.phase == "out":
+            if self.move(s, *s.wander, S.SETTLER_SPEED, dt):
+                s.phase = "hunt"
+        elif s.phase == "hunt":
+            s.timer += dt
+            if s.timer >= S.HUNT_TIME:
+                s.timer = 0
+                s.carry, s.carry_res = S.HUNT_FOOD, "food"
+                s.phase = "back"
+        elif s.phase == "back":
+            if self.move(s, *self.work_spot(lodge, s), S.SETTLER_SPEED, dt):
+                self.res["food"] += s.carry
+                self.fx("text", x=s.x, y=s.y - 14, text=f"+{s.carry} food", color=(230, 200, 80), ttl=0.8)
+                s.carry = 0
+                s.phase = None
+
+    def update_smith(self, s, dt):
+        forge = self.workplace(s, "forge")
+        s.working = False
+        if forge is None:
+            self.update_idle(s, dt)
+            return
+        if self.move(s, *self.work_spot(forge, s), S.SETTLER_SPEED, dt):
+            s.working = True
+            s.timer += dt
+            if s.timer >= 0.7:
+                s.timer = 0
+                self.fx("hammer", x=s.x, y=s.y - 8, ttl=0.2)
+
+    def update_archer(self, s, dt):
+        if s.max_hp != S.ARCHER_HP:
+            s.hp = S.ARCHER_HP * s.hp / s.max_hp
+            s.max_hp = S.ARCHER_HP
+        foe = self.nearest_enemy(s.x, s.y, 320)
+        if foe:
+            if dist(s.x, s.y, foe.x, foe.y) <= S.ARCHER_RANGE:
+                if s.cooldown <= 0:
+                    s.cooldown = S.ARCHER_COOLDOWN
+                    self.fx("shot", x=s.x, y=s.y - 8, x2=foe.x, y2=foe.y, ttl=0.12)
+                    self.hit_enemy(foe, S.ARCHER_DAMAGE * self.arms_bonus, s.x, s.y)
+            else:
+                self.move(s, foe.x, foe.y, S.SETTLER_SPEED, dt)
+            return
+        r = 70 + 30 * self.tier
+        self.move(s, self.hall.x + math.cos(s.post_angle) * r, self.hall.y + math.sin(s.post_angle) * r,
+                  S.SETTLER_SPEED * 0.8, dt)
+
+    def update_healer(self, s, dt):
+        hall = self.hall
+        best, bd = None, self.radius + 60
+        cands = [o for o in self.settlers if o is not s and o.alive and not o.hidden and o.hp < o.max_hp]
+        if self.leader.alive and self.leader.hp < self.leader.max_hp:
+            cands.append(self.leader)
+        for o in cands:
+            if dist(o.x, o.y, hall.x, hall.y) < self.radius + 60:
+                d = dist(s.x, s.y, o.x, o.y)
+                if d < bd:
+                    best, bd = o, d
+        if best is None:
+            chapel = next((b for b in self.buildings if b.kind == "chapel" and b.built), None)
+            if chapel is None:
+                self.update_idle(s, dt)
+            else:
+                self.move(s, chapel.x, chapel.y + chapel.h / 2 + 10, S.SETTLER_SPEED * 0.6, dt)
+            return
+        if bd > S.HEAL_REACH:
+            self.move(s, best.x, best.y, S.SETTLER_SPEED, dt)
+            return
+        best.hp = min(best.max_hp, best.hp + S.HEAL_RATE * dt)
+        s.timer += dt
+        if s.timer >= 0.5:
+            s.timer = 0
+            self.fx("heal", x=best.x, y=best.y - 12, ttl=0.5)
 
     def update_guard(self, s, dt):
         bonus = S.BARRACKS_BONUS if self.count("barracks") else 1.0
@@ -465,7 +739,7 @@ class World:
             if dist(s.x, s.y, foe.x, foe.y) <= foe.radius + 16:
                 if s.cooldown <= 0:
                     s.cooldown = S.GUARD_COOLDOWN
-                    self.hit_enemy(foe, S.GUARD_DAMAGE * bonus, s.x, s.y)
+                    self.hit_enemy(foe, S.GUARD_DAMAGE * bonus * self.arms_bonus, s.x, s.y)
             else:
                 self.move(s, foe.x, foe.y, S.SETTLER_SPEED * 1.1, dt)
             return
@@ -516,15 +790,84 @@ class World:
         blocker = self.blocking(nx, ny, e.radius)
         if blocker is None:
             e.x, e.y = nx, ny
+            e.walked += step
             return
         # slide along walls if possible, otherwise chew through the blocker
         for ax, ay in ((e.x + dx / L * step, e.y), (e.x, e.y + dy / L * step)):
             if self.blocking(ax, ay, e.radius) is None:
                 e.x, e.y = ax, ay
+                e.walked += step
                 return
         if blocker is not t and e.cooldown <= 0:
             e.cooldown = spec["cooldown"]
             self.damage_friendly(blocker, e.damage)
+
+    # ------------------------------------------------------------ stuck failsafe
+    def free_spot(self, x, y, radius, pull=None):
+        """Nearest point to (x, y) where something of this radius isn't inside a building.
+        With pull=(px, py), prefer spots on the side facing that point."""
+        if self.blocking(x, y, radius + 2) is None:
+            return x, y
+        best, bd = None, 1e9
+        for r in range(8, 260, 8):
+            for i in range(16):
+                a = i * math.tau / 16
+                px, py = x + math.cos(a) * r, y + math.sin(a) * r
+                if not (10 < px < S.WORLD_W - 10 and 10 < py < S.WORLD_H - 10):
+                    continue
+                if self.blocking(px, py, radius + 2) is None:
+                    d = r + (0.3 * dist(px, py, *pull) if pull else 0)
+                    if d < bd:
+                        best, bd = (px, py), d
+            if best:
+                return best
+        return self.hall.x, self.hall.y + self.hall.h / 2 + 20
+
+    def unstick(self, e):
+        """Move something out of a jam and make it rethink what it was doing."""
+        radius = getattr(e, "radius", 9)
+        pull = (self.hall.x, self.hall.y) if not isinstance(e, Enemy) else None
+        e.x, e.y = self.free_spot(e.x, e.y, radius, pull)
+        e.walked = 0.0
+        if isinstance(e, Settler):
+            self.free_settler(e)        # drop the job target; the job itself stays
+        elif isinstance(e, Enemy):
+            e.retarget = 0
+            # stop circling: go for the nearest building instead
+            bs = [b for b in self.buildings if b is not self.hall]
+            if bs:
+                e.target = min(bs, key=lambda b: rect_circle_dist(b.rect, e.x, e.y))
+                e.retarget = 4.0
+        self.stats["unstuck"] = self.stats.get("unstuck", 0) + 1
+
+    def watchdog(self, dt):
+        """Every few seconds, free anyone who has been walking without getting anywhere."""
+        self.home_t = max(0.0, self.home_t - dt)
+        self.watch_t -= dt
+        if self.watch_t > 0:
+            return
+        self.watch_t = S.STUCK_CHECK
+        for e in self.settlers + self.enemies:
+            if getattr(e, "hidden", False):
+                continue
+            anchor = getattr(e, "anchor", None)
+            walked = getattr(e, "walked", 0.0)
+            if anchor is not None and walked > S.STUCK_WALK and dist(e.x, e.y, *anchor) < S.STUCK_NET:
+                self.unstick(e)
+            e.anchor = (e.x, e.y)
+            e.walked = 0.0
+
+    def leader_home(self):
+        """Player failsafe: walk-free return to the hall if you've boxed yourself in."""
+        L = self.leader
+        if not L.alive:
+            return "You are being carried home"
+        if self.home_t > 0:
+            return f"Wait {int(self.home_t) + 1}s"
+        self.home_t = S.LEADER_HOME_COOLDOWN
+        L.x, L.y = self.free_spot(self.hall.x, self.hall.y + self.hall.h / 2 + 24, 9)
+        self.fx("puff", x=L.x, y=L.y)
+        return None
 
     def blocking(self, x, y, radius):
         for b in self.buildings:
@@ -574,7 +917,9 @@ class World:
         if n:
             L.facing = math.atan2(dy, dx)
             nx, ny = L.x + dx / n * S.LEADER_SPEED * dt, L.y + dy / n * S.LEADER_SPEED * dt
-            if self.blocking(nx, ny, 9) is None:
+            if self.blocking(L.x, L.y, 9) is not None:
+                self.unstick(L)            # something got built on top of us
+            elif self.blocking(nx, ny, 9) is None:
                 L.x, L.y = nx, ny
             elif self.blocking(nx, L.y, 9) is None:
                 L.x = nx
@@ -587,6 +932,18 @@ class World:
             L.cooldown = S.LEADER_COOLDOWN
             self.hit_enemy(foe, S.LEADER_DAMAGE, L.x, L.y)
         elif act and not foe:
+            site = None
+            for b in self.sites():
+                if rect_circle_dist(b.rect, L.x, L.y) < 30:
+                    site = b
+                    break
+            if site:
+                self.add_build_work(site, S.LEADER_BUILD_RATE * dt)
+                L.gather_t += dt
+                if L.gather_t >= 0.5:
+                    L.gather_t = 0
+                    self.fx("hammer", x=L.x, y=L.y - 10, ttl=0.2)
+                return
             node = None
             bd = 46
             for nd in self.nodes:
@@ -659,7 +1016,7 @@ class World:
     # ------------------------------------------------------------ towers
     def update_towers(self, dt):
         for b in self.buildings:
-            if b.kind != "tower":
+            if b.kind != "tower" or not b.built:
                 continue
             b.cooldown = max(0, b.cooldown - dt)
             if b.cooldown > 0:
@@ -669,12 +1026,13 @@ class World:
             if foe:
                 b.cooldown = spec["rate"]
                 self.fx("shot", x=b.x, y=b.y - 14, x2=foe.x, y2=foe.y, ttl=0.12)
-                self.hit_enemy(foe, spec["damage"], b.x, b.y)
+                self.hit_enemy(foe, spec["damage"] * self.arms_bonus, b.x, b.y)
 
     # ------------------------------------------------------------ main step
     def dawn(self):
         self.day += 1
         self.phase, self.phase_t = "day", 0.0
+        self.trade.dawn()
         eaten = S.FOOD_PER_SETTLER * self.pop
         gold = S.TAX_PER_SETTLER * self.pop + self.pop * self.count("market")
         self.res["gold"] += gold
@@ -685,9 +1043,12 @@ class World:
             short = eaten - self.res["food"]
             self.res["food"] = 0
             leave = max(1, short // S.FOOD_PER_SETTLER)
-            for _ in range(min(leave, len(self.settlers))):
-                s = self.settlers.pop(self.rng.randrange(len(self.settlers)))
+            # the unhappiest leave first
+            order = sorted(self.settlers, key=lambda o: o.mind.mood + self.rng.uniform(0, 15))
+            for s in order[:min(leave, len(self.settlers))]:
+                self.settlers.remove(s)
                 self.free_settler(s)
+                self.society.on_leave(s)
                 self.stats["lost"] += 1
             self.say(f"Famine! {leave} settler(s) left in the night.", "bad")
         if self.tier == len(S.TIERS) - 1 and self.stats["raids"] > 0:
@@ -726,7 +1087,8 @@ class World:
                 a = self.rng.random() * math.tau
                 s = self.add_settler(self.hall.x + math.cos(a) * (self.radius + 160),
                                      self.hall.y + math.sin(a) * (self.radius + 160))
-                self.say(f"{s.name} has come to join you.", "good")
+                kin = s.kin_of.name if s.kin_of else None
+                self.say(f"{s.name} has come to join you" + (f", kin of {kin}." if kin else "."), "good")
         # jobs
         self.assign_t -= dt
         if self.assign_t <= 0:
@@ -738,6 +1100,10 @@ class World:
         for e in list(self.enemies):
             self.update_enemy(e, dt)
         self.update_towers(dt)
+        self.society.update(dt)
+        self.watchdog(dt)
+        self.trade.update(dt)
+        self.steward.update(dt)
         # regrow berries
         for n in self.nodes:
             if n.kind == "berry" and n.amount <= 0:
@@ -748,6 +1114,7 @@ class World:
         for s in [s for s in self.settlers if not s.alive]:
             self.settlers.remove(s)
             self.free_settler(s)
+            self.society.on_leave(s, died=True)
             self.stats["lost"] += 1
             self.say(f"{s.name} has fallen.", "bad")
         self.enemies = [e for e in self.enemies if e.alive]

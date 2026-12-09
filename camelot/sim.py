@@ -244,6 +244,7 @@ class World:
         self.quota.update(woodcutter=1, builder=1)
         self.builders = Builder(self)
         self.society = Society(self)
+        self.folk = {}                # settler id -> record kept for the family tree, also after they leave or die
         self.steward = Steward(self)
         self.trade = Trade(self)
         self.tech = Tech(self)
@@ -904,8 +905,45 @@ class World:
         self.settlers.append(s)
         self.stats["settlers"] += 1
         s.kin_of = self.society.on_join(s, kin)
+        self.remember_person(s, kin_of=s.kin_of)
         self.update_homes()
         return s
+
+    def remember_person(self, s, parents=(), kin_of=None):
+        self.folk[s.id] = dict(name=s.name, parents=[p.id for p in parents], kids=[], gone=None,
+                               born=self.day if parents else None, kin_of=kin_of.id if kin_of else None)
+        for p in parents:
+            if p.id in self.folk:
+                self.folk[p.id]["kids"].append(s.id)
+
+    def person_gone(self, s, how):
+        if s.id in self.folk:
+            self.folk[s.id]["gone"] = how
+
+    def family_tree(self, s):
+        """Generations around a settler, as rows of ids (oldest first), plus links parent -> child."""
+        f = self.folk
+        rec = lambda i: f.get(i, dict(parents=[], kids=[]))
+        uniq = lambda xs: list(dict.fromkeys(x for x in xs if x in f))
+        me = rec(s.id)
+        parents = uniq(me["parents"])
+        grand = uniq(g for p in parents for g in rec(p)["parents"])
+        sibs = uniq(k for p in parents for k in rec(p)["kids"] if k != s.id)
+        kids = uniq(me["kids"])
+        grandkids = uniq(g for k in kids for g in rec(k)["kids"])
+        partner = next((oid for oid, bd in s.mind.bonds.items() if bd.partner), None) if s.mind else None
+        if partner is None:     # the other parent of their children, even if gone
+            partner = next((p for k in kids for p in rec(k)["parents"] if p != s.id), None)
+        mid = sibs + [s.id] + ([partner] if partner in f and partner not in sibs else [])
+        rows = [("Grandparents", grand), ("Parents", parents), ("", mid), ("Children", kids), ("Grandchildren", grandkids)]
+        rows = [(lab, ids) for lab, ids in rows if ids]
+        shown = {i for _, ids in rows for i in ids}
+        links = [(p, i) for i in shown for p in rec(i)["parents"] if p in shown]
+        if partner in shown:
+            links.append(("partner", s.id, partner))
+        alive = {o.id: o for o in self.settlers}
+        other = [alive[i] for i, bd in (s.mind.bonds.items() if s.mind else []) if bd.kin and i in alive and i not in shown]
+        return rows, links, other
 
     def birth(self, a, b):
         """A couple has a baby: it joins their family and home, and needs a few days to grow up."""
@@ -920,6 +958,7 @@ class World:
         self.settlers.append(s)
         self.stats["births"] = self.stats.get("births", 0) + 1
         self.society.on_birth(s, a, b)
+        self.remember_person(s, parents=(a, b))
         self.update_homes()
         self.fx("ring", x=x, y=y, r=18, ttl=0.6)
         self.say(f"{a.name} and {b.name} had a baby, {s.name}. Grown up in {S.CHILD_DAYS} days.", "good")
@@ -1907,6 +1946,7 @@ class World:
                 self.settlers.remove(s)
                 self.free_settler(s)
                 self.society.on_leave(s)
+                self.person_gone(s, "left")
                 self.stats["lost"] += 1
             self.say(f"Famine! {leave} settler(s) left in the night.", "bad")
         self.births()
@@ -2006,6 +2046,7 @@ class World:
             self.settlers.remove(s)
             self.free_settler(s)
             self.society.on_leave(s, died=True)
+            self.person_gone(s, "died")
             self.stats["lost"] += 1
             self.say(f"{s.name} has fallen.", "bad")
         self.enemies = [e for e in self.enemies if e.alive]

@@ -129,6 +129,7 @@ class Game:
         self.camp_rect = None
         self.follow = False      # camera follows that person
         self.person_rect = None
+        self.person_tab = "about"   # person card tab: about | family
         self.speed_i = 0
         self.zoom = 1.0
         self.ws = None           # off-screen surface the world is drawn on, scaled for zoom
@@ -1143,7 +1144,12 @@ class Game:
             lines.append(("Rivals: " + ", ".join(o.name for o in rivals[:4]), COL["bad"]))
         for t, txt in (list(reversed(m.memories[-3:])) if m else []):
             lines.append((f"- {txt[0].upper() + txt[1:]}", COL["dim"]))
-        r = pygame.Rect(8, S.TOP_BAR + 22, 340, 56 + 17 * len(lines))
+        tree = w.family_tree(s) if self.person_tab == "family" else None
+        if tree:
+            rows, links, other = tree
+            r = pygame.Rect(8, S.TOP_BAR + 22, 340, 76 + 50 * len(rows) + (20 if other else 0) + (0 if any(lb for lb, _ in rows) else 20) + 18)
+        else:
+            r = pygame.Rect(8, S.TOP_BAR + 22, 340, 76 + 17 * len(lines))
         self.person_rect = r
         pygame.draw.rect(scr, (24, 22, 28), r)
         pygame.draw.rect(scr, COL["gold"], r, 1)
@@ -1155,10 +1161,66 @@ class Game:
         self.button((r.right - 24, r.y + 4, 20, 20), "x", lambda: (setattr(self, "person", None), setattr(self, "follow", False)), True, "Close (Esc)", font=self.fs)
         self.button((r.right - 90, r.y + 4, 62, 20), "Following" if self.follow else "Follow", lambda: setattr(self, "follow", not self.follow), True,
                     "Keep the camera on this person", selected=self.follow, font=self.fs)
-        y = r.y + 48
+        for i, (tab, label) in enumerate((("about", "About"), ("family", "Family tree"))):
+            self.button((r.x + 10 + i * 96, r.y + 46, 92, 20), label, lambda tab=tab: setattr(self, "person_tab", tab), True,
+                        "", selected=self.person_tab == tab, font=self.fs)
+        y = r.y + 72
+        if tree:
+            self.draw_tree(r, y, s, rows, links, other)
+            return
         for txt, col in lines:
             self.text(txt, (r.x + 10, y), self.fs, col)
             y += 17
+
+    def draw_tree(self, r, y, s, rows, links, other):
+        """Family tree tab: one row per generation, lines from parents to children. Click someone to see them."""
+        w, scr = self.w, self.screen
+        alive = {o.id: o for o in w.settlers}
+        bw, gap = 72, 12
+        pos = {}
+        for label, ids in rows:
+            ids = ids[:4]
+            if label:
+                self.text(label, (r.x + 10, y), self.fs, COL["dim"])
+            x0 = r.centerx - (len(ids) * (bw + gap) - gap) // 2
+            for j, i in enumerate(ids):
+                pos[i] = pygame.Rect(x0 + j * (bw + gap), y + 14, bw, 30)
+            y += 50
+        for ln in links:
+            if ln[0] == "partner":
+                a, b = pos.get(ln[1]), pos.get(ln[2])
+                if a and b:
+                    l, rr = (a, b) if a.x < b.x else (b, a)
+                    pygame.draw.line(scr, (245, 170, 190), (l.right, l.centery), (rr.x, rr.centery), 2)
+                continue
+            p, c = pos.get(ln[0]), pos.get(ln[1])
+            if p and c:
+                ps = [pos[q] for q in w.folk[ln[1]]["parents"] if q in pos]
+                if len(ps) == 2 and ps[0].y == ps[1].y:      # both parents shown: one line from between them
+                    if p is not ps[0]:
+                        continue
+                    top = ((ps[0].centerx + ps[1].centerx) // 2, ps[0].centery)
+                else:
+                    top = p.midbottom
+                pygame.draw.line(scr, (120, 110, 90), top, c.midtop, 1)
+        for i, box in pos.items():
+            rec, o = w.folk[i], alive.get(i)
+            me = i == s.id
+            if o is not None and not me:
+                self.button(box, "", lambda o=o: setattr(self, "person", o), True, f"Show {o.name}")
+            else:
+                pygame.draw.rect(scr, (60, 52, 40) if me else (34, 32, 38), box, border_radius=4)
+                pygame.draw.rect(scr, COL["gold"] if me else (70, 66, 74), box, 1, border_radius=4)
+            col = COL["gold"] if me else COL["text"] if o else COL["dim"]
+            self.text(rec["name"], (box.centerx, box.y + 8), self.fs, col, center=True)
+            sub = ("Child" if o.child else S.JOB_NAMES[o.job]) if o else ("died" if rec["gone"] == "died" else "left")
+            self.text(sub, (box.centerx, box.y + 22), self.fs, (250, 200, 215) if o and o.child else COL["dim"], center=True)
+        if not any(label for label, _ in rows):
+            self.text("No parents or children here yet", (r.x + 10, y + 2), self.fs, COL["dim"])
+            y += 20
+        if other:
+            self.text("Other kin here: " + ", ".join(o.name for o in other[:5]) + (f" +{len(other) - 5}" if len(other) > 5 else ""),
+                      (r.x + 10, y + 2), self.fs, (245, 170, 190))
 
     def draw_pick(self):
         w, scr, b = self.w, self.screen, self.pick

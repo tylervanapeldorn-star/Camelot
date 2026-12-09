@@ -58,7 +58,8 @@ class Steward:
             return
         could = min(math.ceil(w.pop * (S.DEFENSE_SHARE_WAR + 0.03 * max(0, w.raid_stage()))),
                     w.job_cap("guard") + w.job_cap("archer"))
-        targets = [c for c in w.rivals.camps if c.alive]
+        hx, hy = w.hall.x, w.hall.y      # hamlets only matter once they creep close
+        targets = [c for c in w.rivals.camps if c.alive and (not c.is_hamlet or math.hypot(c.x - hx, c.y - hy) < w.radius + 900)]
         if not targets:
             return
         hx, hy = w.hall.x, w.hall.y

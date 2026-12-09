@@ -359,6 +359,18 @@ CAMP_POST_COST = dict(wood=40, stone=15)
 CAMP_POST_WORK = 30
 CAMP_FORGE_SCALE = 1.15    # defenders armed at a war forge
 CAMP_RESETTLE_DAYS = 5     # survivors of a burned camp settle somewhere new after this many days
+# Free will: each band has a temper that shapes how it lives, and it spreads out on its own,
+# founding hamlets on good land when it is crowded, its woods are worked out or its stores are full.
+CAMP_MOODS = {
+    "warlike":  dict(name="Warlike",  raid=-1, hamlets=-1, posts=(3,), stock=1.0, desc="raids often and pushes war posts toward you"),
+    "settlers": dict(name="Settlers", raid=1,  hamlets=1,  posts=(),   stock=1.0, desc="spreads out, settling hamlets on good land"),
+    "greedy":   dict(name="Greedy",   raid=0,  hamlets=0,  posts=(),   stock=1.5, desc="hoards wood and stone and claims rich land"),
+}
+CAMP_HAMLETS = (0, 1, 2, 2, 3)   # hamlets a band wants at each level (plus its temper's)
+HAMLET = dict(hp=700, garrison=2, radius=110, radius_per=10, radius_max=170, cost=dict(wood=50, stone=10), work=30,
+              dist=(330, 700), min_nodes=4, cooldown=150)
+HAMLET_PLAN = ["tent", "pen", "tent", "hut", "tower", "hut", "pen"]   # a hamlet builds 2 + its band's level of these
+HAMLET_THIN = 14                # a band whose land holds fewer nodes than this feels its woods are worked out
 CAMP_LOOT = dict(gold=40, food=25, wood=40, iron=4)   # per camp level + 1, when you burn the tent
 DEFENSE_SHARE_WAR = 0.45   # steward's fighter share while at war with a camp
 WAR_MARGIN = 1.8           # steward attacks when its fighters reach this many times a camp's defence

@@ -37,14 +37,19 @@ class CampBuilding:
 
 
 class Camp:
-    def __init__(self, cid, name, color, x, y, post_of=None, level=0):
+    def __init__(self, cid, name, color, x, y, post_of=None, level=0, kind=None, mood="warlike"):
         self.id = cid
+        self.kind = kind or ("post" if post_of else "band")   # band, post (war post) or hamlet
+        self.mood = mood                  # the band's temper (S.CAMP_MOODS)
+        self.reason = ""                  # why it last spread out, for the camp card
+        self.hamlet_t = 0.0               # a band that lost a hamlet waits before settling another
         self.name, self.color = name, color
         self.x, self.y = x, y
         self.post_of = post_of            # the camp this war post belongs to
         self.level = level
         self.strength = float(S.CAMP_LEVELS[level]["need"])
-        self.max_hp = self.hp = float(S.CAMP_POST["hp"] if post_of else S.CAMP_LEVELS[level]["hp"])
+        self.max_hp = self.hp = float(S.HAMLET["hp"] if self.kind == "hamlet" else S.CAMP_POST["hp"] if post_of
+                                      else S.CAMP_LEVELS[level]["hp"])
         self.alive = True
         self.buildings, self.posts = [], []
         self.stock = dict(S.CAMP_START_STOCK)
@@ -65,17 +70,28 @@ class Camp:
         return self.post_of is not None
 
     @property
+    def is_hamlet(self):
+        return self.kind == "hamlet"
+
+    @property
     def radius(self):
+        if self.is_hamlet:
+            n = sum(1 for b in self.buildings if b.built)
+            return min(S.HAMLET["radius_max"], S.HAMLET["radius"] + S.HAMLET["radius_per"] * n)
         return S.CAMP_POST["radius"] if self.is_post else S.CAMP_LEVELS[self.level]["radius"]
 
     @property
     def title(self):
+        if self.is_hamlet:
+            return "Hamlet" if self.built else "Hamlet (settling)"
         if self.is_post:
             return "War post" if self.built else "War post (building)"
         return S.CAMP_LEVELS[self.level]["name"]
 
     @property
     def garrison_cap(self):
+        if self.is_hamlet:
+            return S.HAMLET["garrison"] + len(self.towers)
         return S.CAMP_POST["garrison"] if self.is_post else S.CAMP_LEVELS[self.level]["garrison"]
 
     @property
@@ -102,8 +118,15 @@ class Camp:
     def sites(self):
         return [b for b in self.buildings if not b.built]
 
+    def hamlets(self, built=False):
+        return [h for h in self.posts if h.alive and h.is_hamlet and (h.built or not built)]
+
+    def homes(self):
+        """The band's great tent and its settled hamlets: where its folk live and drop off."""
+        return [self] + self.hamlets(built=True)
+
     def housing(self):
-        return 2 + sum(S.CAMP_BUILDINGS[b.kind].get("folk", 0) for b in self.buildings if b.built)
+        return 2 + sum(S.CAMP_BUILDINGS[b.kind].get("folk", 0) for h in self.homes() for b in h.buildings if b.built)
 
 
 class Rivals:
@@ -163,15 +186,21 @@ class Rivals:
     def doing(self, c):
         """What the camp is working on, for the camp card."""
         if not c.built:
-            return f"Raising this war post ({int(100 * c.progress / c.work)}%)"
+            what = "Settling this hamlet" if c.is_hamlet else "Raising this war post"
+            return f"{what} ({int(100 * c.progress / c.work)}%)"
         if c.upgrading:
             nxt = S.CAMP_LEVELS[c.level + 1]["name"].lower()
             return f"Building a bigger great tent to become a {nxt} ({int(100 * c.up_progress / S.CAMP_PLAN[c.level]['work'])}%)"
         site = next(iter(c.sites()), None)
         if site:
             return f"Building a {S.CAMP_BUILDINGS[site.kind]['name'].lower()} ({int(100 * site.frac)}%)"
+        if c.is_hamlet:
+            return f"Farming and gathering for {c.owner.name}"
         if c.is_post:
             return "Holding the land toward you"
+        new = next((h for h in c.hamlets() if not h.built), None)
+        if new:
+            return f"Settling a hamlet to the {self.w.compass(math.atan2(new.y - c.y, new.x - c.x))} ({c.reason})"
         nxt = self.next_build(c)
         if nxt:
             return f"Gathering for a {S.CAMP_BUILDINGS[nxt]['name'].lower()}"
@@ -183,7 +212,7 @@ class Rivals:
         return "Holding its land"
 
     # ------------------------------------------------------------ founding
-    def found(self, name=None, color=None, level=0):
+    def found(self, name=None, color=None, level=0, mood=None):
         w = self.w
         hx, hy = w.hall.x, w.hall.y
         others = [c for c in self.camps if c.alive]
@@ -203,7 +232,8 @@ class Rivals:
         if name is None:
             name = self.names.pop(0) if self.names else f"band {self.next_id}"
             color = S.CAMP_COLORS[(self.next_id - 1) % len(S.CAMP_COLORS)]
-        c = Camp(self.next_id, name, color, x, y, level=level)
+        mood = mood or w.rng.choice(sorted(S.CAMP_MOODS))
+        c = Camp(self.next_id, name, color, x, y, level=level, mood=mood)
         self.next_id += 1
         self.founded += 1
         self.clear_ground(c.x, c.y, S.CAMP_CORE + 30)
@@ -253,8 +283,8 @@ class Rivals:
             k = c.spots
             c.spots += 1
             a = k * 2.39996 + c.id
-            r = S.CAMP_CORE + 40 + 21 * math.sqrt(k)
-            if r > c.radius * 0.78:
+            r = (50 + 16 * math.sqrt(k)) if c.is_hamlet else (S.CAMP_CORE + 40 + 21 * math.sqrt(k))
+            if r > c.radius * (0.92 if c.is_hamlet else 0.78):
                 c.spots = 0                         # no room further out: go round again, looking for gaps
                 continue
             x, y = c.x + math.cos(a) * r, c.y + math.sin(a) * r
@@ -269,6 +299,7 @@ class Rivals:
         if spot is None:
             return None
         b = CampBuilding(kind, spot[0], spot[1], built)
+        b.home = c
         if kind != "palisade":
             self.clear_ground(b.x, b.y, max(b.w, b.h) / 2 + 4)
         c.buildings.append(b)
@@ -303,8 +334,88 @@ class Rivals:
         w.say(f"{cap(c.name)} are raising a war post to the {w.compass(math.atan2(y - w.hall.y, x - w.hall.x))}.", "bad")
         return p
 
+    def thin_land(self, c):
+        return sum(1 for n in self.w.nodes if n.alive and n.amount > 0 and n.kind in ("tree", "rock", "berry")
+                   and dist(n.x, n.y, c.x, c.y) < c.radius + S.CAMP_FOLK_REACH) < S.HAMLET_THIN
+
+    def want_hamlet(self, c):
+        """Free will: a band spreads out when it is crowded, its woods are worked out or its stores are full.
+        Returns the reason, or None."""
+        if c.is_post:
+            return None
+        want = S.CAMP_HAMLETS[c.level] + S.CAMP_MOODS[c.mood]["hamlets"]
+        if c.hamlet_t > 0 or len(c.hamlets()) >= want or any(not h.built for h in c.hamlets()):
+            return None
+        if len(self.folk_of(c)) >= c.housing() - 1:
+            return "crowded"
+        if self.thin_land(c):
+            return "woods worked out"
+        cap = S.CAMP_STOCK_CAP
+        if c.stock["wood"] >= cap["wood"] * 0.8 and c.stock["food"] >= cap["food"] * 0.5:
+            return "rich stores"
+        return None
+
+    def hamlet_spot(self, c):
+        """Good land near the band: lots of trees, rock and berries no one else holds, away from you."""
+        w = self.w
+        best, bs = None, -1e9
+        for _ in range(40):
+            a = w.rng.random() * math.tau
+            d = w.rng.uniform(*S.HAMLET["dist"])
+            x, y = c.x + math.cos(a) * d, c.y + math.sin(a) * d
+            dh = dist(x, y, w.hall.x, w.hall.y)
+            if not (150 < x < S.WORLD_W - 150 and 150 < y < S.WORLD_H - 150) or w.in_zone(x, y) \
+                    or dh < w.radius + 600 or self.held_by(x, y, S.HAMLET["radius"] + 40) \
+                    or any(dist(x, y, b.x, b.y) < 400 for b in w.buildings):
+                continue
+            rich = sum(1 for n in w.nodes if n.alive and n.kind in ("tree", "rock", "berry") and not n.held
+                       and dist(n.x, n.y, x, y) < 200)
+            if rich < S.HAMLET["min_nodes"]:
+                continue
+            sc = rich * 10 + w.rng.uniform(0, 25)
+            if c.mood == "warlike":
+                sc += (4000 - dh) / 60          # creeps toward you
+            elif c.mood == "settlers":
+                sc += dh / 120                  # keeps its distance
+            elif c.mood == "greedy":
+                sc += rich * 5                  # wants the richest ground
+            if sc > bs:
+                best, bs = (x, y), sc
+        return best
+
+    def found_hamlet(self, c, reason):
+        w = self.w
+        spot = self.hamlet_spot(c)
+        if spot is None:
+            return None
+        x, y = spot
+        h = Camp(self.next_id, c.name, c.color, x, y, post_of=c, level=c.level, kind="hamlet", mood=c.mood)
+        h.built, h.hp, h.work = False, h.max_hp * 0.3, float(S.HAMLET["work"])
+        self.next_id += 1
+        self.clear_ground(x, y, S.CAMP_CORE + 10)
+        self.camps.append(h)
+        c.posts.append(h)
+        c.reason = reason
+        why = {"crowded": "are crowded and", "woods worked out": "have worked out their woods and",
+               "rich stores": "have full stores and"}.get(reason, "")
+        w.say(f"{cap(c.name)} {why} settle a hamlet to the {w.compass(math.atan2(y - w.hall.y, x - w.hall.x))}.", "bad")
+        return h
+
+    def hamlet_build(self, h):
+        """The next building a hamlet wants, or None."""
+        n = len(h.buildings)
+        if n >= min(len(S.HAMLET_PLAN), 2 + h.owner.level):
+            return None
+        return S.HAMLET_PLAN[n]
+
     def finish_post(self, p):
         p.built, p.hp = True, p.max_hp
+        if p.is_hamlet:
+            for kind in ("tent", "pen"):
+                self.place(p, kind, built=True)
+            self.spawn_guard(p)
+            self.refresh_land()
+            return
         for kind in ("tent", "tent", "tower"):
             self.place(p, kind, built=True)
         self.spawn_guard(p)
@@ -332,7 +443,8 @@ class Rivals:
         from .sim import Enemy
         w = self.w
         a = w.rng.random() * math.tau
-        e = Enemy("folk", c.x + math.cos(a) * (S.CAMP_CORE + 10), c.y + math.sin(a) * (S.CAMP_CORE + 10))
+        at = w.rng.choice(c.homes())
+        e = Enemy("folk", at.x + math.cos(a) * (S.CAMP_CORE + 10), at.y + math.sin(a) * (S.CAMP_CORE + 10))
         e.camp, e.role, e.post = c, "folk", a
         e.task, e.want, e.carry, e.carry_res, e.timer = None, None, 0, None, 0.0
         w.enemies.append(e)
@@ -394,18 +506,22 @@ class Rivals:
         if c.want_post:
             for k, v in S.CAMP_POST_COST.items():
                 want[k] += v
+        if self.want_hamlet(c):
+            for k, v in S.HAMLET["cost"].items():
+                want[k] += v
         short = {k: want[k] - c.stock[k] for k in want}
         k = max(short, key=lambda r: short[r])
         if short[k] > 0:
             return k
-        spare = [r for r in ("wood", "stone", "food") if c.stock[r] < S.CAMP_STOCK_CAP[r]]
+        m = S.CAMP_MOODS[c.mood]["stock"]
+        spare = [r for r in ("wood", "stone", "food") if c.stock[r] < S.CAMP_STOCK_CAP[r] * m]
         if not spare:
             return None                      # stores are full: rest
         return min(spare, key=lambda r: c.stock[r] / S.CAMP_STOCK_CAP[r])   # stock up for later
 
     def jobs(self, c):
         """Builders first (two to a site), everyone else gathers."""
-        sites = c.sites() + [p for p in c.posts if p.alive and not p.built]
+        sites = c.sites() + [p for p in c.posts if p.alive and not p.built] + [b for h in c.hamlets(built=True) for b in h.sites()]
         if c.upgrading:
             sites.insert(0, c)
         for i, e in enumerate(self.folk_of(c)):
@@ -421,7 +537,8 @@ class Rivals:
         if not c.alive:
             e.hp = 0                         # their home burned: they scatter
             return
-        home = (c.x + math.cos(e.post) * (S.CAMP_CORE + 8), c.y + math.sin(e.post) * (S.CAMP_CORE + 8))
+        hm = min(c.homes(), key=lambda o: dist(e.x, e.y, o.x, o.y))
+        home = (hm.x + math.cos(e.post) * (S.CAMP_CORE + 8), hm.y + math.sin(e.post) * (S.CAMP_CORE + 8))
         if e.carry and (e.want is None or w.phase == "night"):
             if self.walk(e, *home, dt):
                 c.stock[e.carry_res] += e.carry
@@ -434,13 +551,14 @@ class Rivals:
         if t is not None:                     # building
             if t is c:                          # the bigger great tent
                 spot = home
-            elif isinstance(t, Camp):           # a war post
+            elif isinstance(t, Camp):           # a war post or a hamlet
                 if not t.alive or t.built:
                     e.task = None
                     return
                 spot = (t.x + math.cos(e.post) * S.CAMP_CORE * 0.8, t.y + math.sin(e.post) * S.CAMP_CORE * 0.8)
             else:
-                if t.built or t not in c.buildings:
+                th = getattr(t, "home", c)
+                if t.built or t not in th.buildings or not th.alive:
                     e.task = None
                     return
                 if t.kind == "palisade":
@@ -500,10 +618,10 @@ class Rivals:
 
     def find_node(self, c, e, res):
         best, bd = None, 1e9
-        reach = c.radius + S.CAMP_FOLK_REACH * (1 + 0.5 * c.level)
+        homes = [(h, h.radius + S.CAMP_FOLK_REACH * (1 + 0.5 * c.level if h is c else 1)) for h in c.homes()]
         for o in self.w.nodes:
             if o.alive and o.amount > 0 and o.resource == res and o.kind in ("tree", "rock", "berry") \
-                    and dist(o.x, o.y, c.x, c.y) < reach:
+                    and any(dist(o.x, o.y, h.x, h.y) < r for h, r in homes):
                 d = dist(e.x, e.y, o.x, o.y)
                 if d < bd:
                     best, bd = o, d
@@ -526,16 +644,27 @@ class Rivals:
 
     def burn(self, c):
         w = self.w
-        doomed = [c] + ([p for p in c.posts if p.alive] if not c.is_post else [])
+        refuge = None
+        if not c.is_post:                  # the band falls back to its biggest hamlet, if it has one
+            refuge = max(c.hamlets(built=True), key=lambda h: len(h.buildings), default=None)
+        doomed = [c]
+        if not c.is_post:                  # its war posts burn with it; its hamlets too, unless one takes the band in
+            doomed += [p for p in c.posts if p.alive and (not p.is_hamlet or refuge is None)]
         for d in doomed:
             d.alive = False
             for e in [e for e in w.enemies if e.camp is d and e.role in ("guard", "folk")]:
+                if refuge is not None and e.role == "folk":
+                    e.camp, e.task, e.target = refuge, None, None   # the workers flee to the hamlet
+                    continue
                 w.enemies.remove(e)        # the defenders and workers scatter
             w.fx("puff", x=d.x, y=d.y)
             w.fx("burn", x=d.x, y=d.y, ttl=6)
         self.camps = [o for o in self.camps if o.alive]
         mult = 1 if c.is_post else c.level + 1
         loot = {k: int(v * mult * (0.5 if c.is_post else 1.0)) for k, v in S.CAMP_LOOT.items()}
+        if c.is_hamlet:                    # a hamlet holds little worth taking
+            loot = dict(wood=15, food=10)
+            c.owner.hamlet_t = S.HAMLET["cooldown"]
         if not c.is_post:                  # and whatever was in their stores
             loot["wood"] += int(c.stock["wood"]) // 2
             loot["stone"] = int(c.stock["stone"]) // 2
@@ -547,18 +676,40 @@ class Rivals:
         names = [w.add_settler(c.x + w.rng.uniform(-20, 20), c.y + w.rng.uniform(-20, 20)).name for _ in range(people)]
         text = ", ".join(f"{v} {k}" for k, v in loot.items())
         if c.is_post:
-            w.say(f"You burned a war post of {c.name}! Took {text}.", "good")
+            w.say(f"You burned a {'hamlet' if c.is_hamlet else 'war post'} of {c.name}! Took {text}.", "good")
         else:
             w.stats["camps"] += 1
-            self.pending.append((w.day + S.CAMP_RESETTLE_DAYS, c.name, c.color, max(0, c.level - 1)))
+            if refuge is not None:
+                self.promote(refuge, c)
+            else:
+                self.pending.append((w.day + S.CAMP_RESETTLE_DAYS, c.name, c.color, max(0, c.level - 1), c.mood))
             msg = f"You burned the {c.title.lower()} of {c.name}! Took {text}"
             if names:
                 msg += f". Freed captives join you: {', '.join(names)}"
             w.say(msg + ".", "good")
+            if refuge is not None:
+                w.say(f"Survivors of {c.name} fall back to their hamlet to the "
+                      f"{w.compass(math.atan2(refuge.y - w.hall.y, refuge.x - w.hall.x))}. It is their camp now.", "bad")
         w.fx("text", x=c.x, y=c.y - 30, text=text, color=(240, 210, 120), ttl=1.8)
         if w.war is not None and not w.war.alive:
             w.war, w.war_by = None, None
         self.refresh_land()
+
+    def promote(self, h, old):
+        """A hamlet becomes the band's new main camp, a level down."""
+        h.kind, h.post_of = "band", None
+        h.level = max(0, old.level - 1)
+        h.strength = float(S.CAMP_LEVELS[h.level]["need"])
+        h.max_hp = float(S.CAMP_LEVELS[h.level]["hp"])
+        h.hp = h.max_hp * 0.5
+        h.nights = S.CAMP_ATTACK_NIGHTS[h.level] + 1
+        h.stock = dict(S.CAMP_START_STOCK)
+        h.posts = [p for p in old.posts if p.alive and p.is_hamlet and p is not h]
+        for p in h.posts:
+            p.post_of = h
+        h.spots = 0
+        if self.w.war is old:
+            self.w.war, self.w.war_by = None, None
 
     def attack(self, c):
         """Send a warband from the camp (or its war post nearest you) at the town."""
@@ -599,7 +750,8 @@ class Rivals:
                 continue
             self.attack(c)
             attacked = True
-            c.nights = S.CAMP_ATTACK_NIGHTS[c.level] + (1 if w.rng.random() < 0.25 else 0)
+            c.nights = max(1, S.CAMP_ATTACK_NIGHTS[c.level] + S.CAMP_MOODS[c.mood]["raid"]
+                           + (1 if w.rng.random() < 0.25 else 0))
         return attacked
 
     def dawn(self):
@@ -609,10 +761,10 @@ class Rivals:
             c.nights = 2
             w.say(f"A new band, {c.name}, has made camp to the {w.compass(math.atan2(c.y - w.hall.y, c.x - w.hall.x))}.", "bad")
         for item in list(self.pending):
-            day, name, color, level = item
+            day, name, color, level, mood = item
             if w.day >= day:
                 self.pending.remove(item)
-                c = self.found(name, color, level)
+                c = self.found(name, color, level, mood)
                 c.nights = 2
                 w.say(f"Survivors of {name} have made a new camp to the {w.compass(math.atan2(c.y - w.hall.y, c.x - w.hall.x))}.", "bad")
 
@@ -630,7 +782,7 @@ class Rivals:
         c.hp = c.max_hp * frac
         w = self.w
         w.say(f"{cap(c.name)} have grown into a {c.title.lower()} to the {w.compass(math.atan2(c.y - w.hall.y, c.x - w.hall.x))}.", "bad")
-        if c.level in S.CAMP_POST_LEVELS:
+        if c.level in S.CAMP_POST_LEVELS or c.level in S.CAMP_MOODS[c.mood]["posts"]:
             c.want_post = True
         self.refresh_land()
 
@@ -649,6 +801,10 @@ class Rivals:
             c.want_post = False
             if self.found_post(c):
                 self.pay(c, S.CAMP_POST_COST)
+        why = self.want_hamlet(c)
+        if why and self.can_pay(c, S.HAMLET["cost"]) and (not c.sites() or why == "crowded"):
+            if self.found_hamlet(c, why):
+                self.pay(c, S.HAMLET["cost"])
         if c.sites() or c.upgrading:
             return
         nxt = self.next_build(c)
@@ -657,6 +813,13 @@ class Rivals:
             if self.can_pay(c, cost) and self.place(c, nxt):
                 self.pay(c, cost)
             return
+        for h in c.hamlets(built=True):     # the main camp is done for now: grow the hamlets
+            k = self.hamlet_build(h)
+            if k and not h.sites():
+                cost = S.CAMP_BUILDINGS[k]["cost"]
+                if self.can_pay(c, cost) and self.place(h, k):
+                    self.pay(c, cost)
+                    return
         plan = S.CAMP_PLAN[c.level]
         if plan["up"] and c.level < len(S.CAMP_LEVELS) - 1 and c.strength >= S.CAMP_LEVELS[c.level + 1]["need"] \
                 and self.can_pay(c, plan["up"]):
@@ -669,6 +832,8 @@ class Rivals:
         if self.land_t <= 0:
             self.land_t = 2.0
             self.refresh_land()
+        for c in self.camps:
+            c.hamlet_t = max(0.0, c.hamlet_t - dt)
         self.assign_t -= dt
         assign = self.assign_t <= 0
         if assign:
@@ -677,10 +842,10 @@ class Rivals:
             if not c.alive:
                 continue
             if not c.is_post:
-                land = sum(1 for n in w.nodes if n.alive and dist(n.x, n.y, c.x, c.y) < c.radius)
+                land = sum(1 for n in w.nodes if n.alive and any(dist(n.x, n.y, h.x, h.y) < h.radius for h in c.homes()))
                 c.strength += dt * S.CAMP_GROWTH * (1 + min(S.CAMP_LAND_MAX, S.CAMP_LAND * land))
                 c.hp = min(c.max_hp, c.hp + dt * 2.0)      # they mend their tent
-                for b in c.buildings:
+                for b in (b for h in c.homes() for b in h.buildings):
                     food = S.CAMP_BUILDINGS[b.kind].get("food")
                     if food and b.built:
                         c.stock["food"] += food * dt

@@ -1001,7 +1001,11 @@ class Game:
                 pygame.draw.rect(scr, (40, 30, 20), rr, 1)
         if not c.built:
             self.bar(sx - 30, sy - 4, 60, c.progress / c.work, (240, 200, 80))
-        k = S.CAMP_CORE * z
+        if c.is_hamlet:                  # a hamlet: a road home and a banner pole instead of a great tent
+            o = c.owner
+            ox, oy = self.to_screen(o.x, o.y)
+            pygame.draw.line(scr, (120, 100, 70), (sx, sy), (ox, oy), max(1, int(3 * z)))
+        k = S.CAMP_CORE * z * (0.6 if c.is_hamlet else 1.0)
         pygame.draw.polygon(scr, c.color, [(sx - k, sy + k * 0.6), (sx + k, sy + k * 0.6), (sx, sy - k * 0.9)])
         pygame.draw.polygon(scr, (20, 15, 15), [(sx - k, sy + k * 0.6), (sx + k, sy + k * 0.6), (sx, sy - k * 0.9)], 2)
         pygame.draw.line(scr, (40, 30, 20), (sx, sy - k * 0.9), (sx, sy - k * 1.5), 2)
@@ -1013,14 +1017,19 @@ class Game:
     def draw_camp_card(self):
         w, scr, c = self.w, self.screen, self.camp
         rv = w.rivals
-        lines = [(f"{c.title}" + (f" of {c.name}" if not c.is_post else f", an outpost of {c.name}"), COL["text"]),
+        mood = S.CAMP_MOODS[c.mood]
+        lines = [(f"{c.title}" + (f" of {c.name}" if not c.is_post else f", part of {c.name}" if c.is_hamlet
+                                  else f", an outpost of {c.name}"), COL["text"]),
+                 (f"Temper: {mood['name']}, {mood['desc']}", (230, 160, 130)),
                  (rv.doing(c), (220, 190, 150)),
-                 ("Stores: " + ", ".join(f"{int(v)} {k}" for k, v in c.stock.items()) + f"   Workers {len(rv.folk_of(c))}/{c.housing()}", COL["dim"]),
+                 ("Stores: " + ", ".join(f"{int(v)} {k}" for k, v in c.owner.stock.items()) + f"   Workers {len(rv.folk_of(c.owner))}/{c.owner.housing()}", COL["dim"]),
                  (f"Great tent {int(c.hp)}/{int(c.max_hp)}", COL["text"]),
                  (f"Defenders {len(rv.guards_of(c))}/{c.garrison_cap}   Towers {len(c.towers)}", COL["text"])]
         if not c.is_post:
             nxt = S.CAMP_LEVELS[c.level + 1]["need"] if c.level < len(S.CAMP_LEVELS) - 1 else None
             lines.append((f"Strength {int(c.strength)}" + (f" (grows at {nxt})" if nxt else " (at its peak)"), COL["dim"]))
+            want = max(0, S.CAMP_HAMLETS[c.level] + mood["hamlets"])
+            lines.append((f"Hamlets {len(c.hamlets())}/{want}" + ("" if want else " (wants none yet)"), COL["dim"]))
             lines.append((f"Next attack: " + ("tonight" if c.nights <= 1 else f"in {c.nights} nights"), COL["bad"]))
         fighters = sum(1 for s in w.settlers if s.job in ("guard", "archer"))
         lines.append((f"You have {fighters} fighters. It would take about {math.ceil(rv.threat(c))}.", COL["gold"]))

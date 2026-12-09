@@ -9,7 +9,7 @@ from camelot.sim import World
 
 def bot(w):
     # keep a sensible job mix that adds up to the population, fighters first
-    pop = w.pop
+    pop = w.adults
     left = pop
     def give(job, n):
         nonlocal left

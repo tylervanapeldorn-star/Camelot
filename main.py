@@ -579,8 +579,9 @@ class Game:
             sx, sy = self.to_screen(s.x, s.y)
             if s is self.person:
                 pygame.draw.circle(scr, (255, 230, 140), (sx, sy), 10, 2)
-            pygame.draw.circle(scr, (20, 20, 20), (sx, sy), 6)
-            pygame.draw.circle(scr, S.JOB_COLORS[s.job], (sx, sy), 5)
+            rr = 4 if s.child else 6
+            pygame.draw.circle(scr, (20, 20, 20), (sx, sy), rr)
+            pygame.draw.circle(scr, S.JOB_COLORS[s.job], (sx, sy), rr - 1)
             if s.carry:
                 pygame.draw.circle(scr, RES_COL[s.carry_res or "wood"], (sx + 5, sy - 5), 2)
             if s.on_break and dist2(s.x, s.y, s.on_break[0], s.on_break[1]) < 64:
@@ -721,7 +722,7 @@ class Game:
             near = [s for s in w.settlers if not s.indoors and dist2(s.x, s.y, mx, my) < 100]
             if near:
                 s = min(near, key=lambda o: dist2(o.x, o.y, mx, my))
-                self.tooltip = f"{s.name}, {S.JOB_NAMES[s.job]}" + (f" {skill_str(s.skills.get(s.job))}" if s.job != "idle" else "")
+                self.tooltip = f"{s.name}, {S.JOB_NAMES[s.job]}" + (f" {skill_str(s.skills.get(s.job))}" if s.job not in ("idle", "child") else f", grows up in {max(1, S.CHILD_DAYS - (w.day - s.born))}d" if s.child else "")
                 other = sorted(((k[1], k[0], j) for j, k in s.skills.items() if j != s.job and (k[0] > 1 or k[1])), reverse=True)[:2]
                 if other:
                     self.tooltip += ". Also " + ", ".join(f"{S.JOB_NAMES[j].lower()} {skill_str(s.skills[j])}" for _, _, j in other)
@@ -739,7 +740,8 @@ class Game:
             self.button(r, f"Goods {sum(w.res[g] for g in made)}", lambda: setattr(self, "econ", not self.econ), True,
                         "Made goods: " + ", ".join(f"{w.res[g]} {g}" for g in made) + ". E: the economy", selected=self.econ, font=self.fs)
             x = r.right + 10
-        r = self.text(f"Pop {w.pop}/{w.housing}", (x + 10, 8), self.f, COL["good"] if w.pop < w.housing else COL["dim"])
+        kids = len(w.children)
+        r = self.text(f"Pop {w.pop}/{w.housing}" + (f" ({kids} kids)" if kids else ""), (x + 10, 8), self.f, COL["good"] if w.pop < w.housing else COL["dim"])
         x = r.right + 24
         upkeep = w.upkeep
         r = self.text(f"Eats {upkeep}", (x, 8), self.f, COL["bad"] if w.res["food"] < upkeep else COL["dim"])
@@ -807,8 +809,8 @@ class Game:
             self.text(self.cost_str(nxt).replace("  ", "  "), (PANEL_X + 12, y), self.fs,
                       COL["good"] if w.can_afford(nxt) else COL["dim"])
             y += 15
-            self.text(f"needs {spec['pop']} settlers (have {w.pop})", (PANEL_X + 12, y), self.fs,
-                      COL["good"] if w.pop >= spec["pop"] else COL["dim"])
+            self.text(f"needs {spec['pop']} grown settlers (have {w.adults})", (PANEL_X + 12, y), self.fs,
+                      COL["good"] if w.adults >= spec["pop"] else COL["dim"])
             y += 22
         else:
             self.text("Reach dawn to win!" if not w.state == "won" else "Victory!", (PANEL_X + 12, y), self.f, COL["good"])
@@ -896,6 +898,11 @@ class Game:
             y += 26
         elif self.trading:
             self.trading = False
+        kids = w.children
+        if kids:
+            soon = min(S.CHILD_DAYS - (w.day - c.born) for c in kids)
+            self.text(f"Children: {len(kids)} (next grows up in {max(1, soon)} day{'s' if soon > 1 else ''})", (PANEL_X + 12, y), self.fs, (250, 200, 215))
+            y += 18
         self.text(f"New settler in ~{max(0, int(w.arrival_t))}s" if w.pop < w.housing else "Full: only kin come. Build huts",
                   (PANEL_X + 12, y), self.fs, COL["dim"] if w.pop < w.housing else COL["bad"])
         y += 22
@@ -1105,7 +1112,10 @@ class Game:
         if m:
             word = "Happy" if m.mood >= 75 else "Content" if m.mood >= 55 else "Uneasy" if m.mood >= 35 else "Miserable"
             lines.append((f"Mood {round(m.mood)}: {word}" + (", grieving" if m.grief > 5 else ""), COL["good"] if m.mood >= 55 else COL["bad"] if m.mood < 35 else COL["gold"]))
-        if s.job != "idle":
+        if s.child:
+            left = S.CHILD_DAYS - (w.day - s.born)
+            lines.append((f"Born on day {s.born}. Grows up in {max(1, left)} day{'s' if left > 1 else ''}, then can work", (250, 200, 215)))
+        elif s.job != "idle":
             kk = k or [1, 0, 0]
             done = kk[0] >= S.SKILL_MAX and kk[1] >= S.SKILL_STARS_MAX
             pct = 100 if done else int(100 * kk[2] / w.skill_need(kk[0], kk[1]))
@@ -1140,7 +1150,7 @@ class Game:
         pygame.draw.circle(scr, (20, 20, 20), (r.x + 22, r.y + 22), 13)
         pygame.draw.circle(scr, S.JOB_COLORS[s.job], (r.x + 22, r.y + 22), 12)
         self.text(s.name, (r.x + 42, r.y + 6), self.f, COL["gold"])
-        self.text(S.JOB_NAMES[s.job] + (f", level {k[0]}" + (f", {k[1]} star{'s' if k[1] > 1 else ''}" if k[1] else "") if k and s.job != "idle" else ""),
+        self.text(S.JOB_NAMES[s.job] + (f", level {k[0]}" + (f", {k[1]} star{'s' if k[1] > 1 else ''}" if k[1] else "") if k and s.job not in ("idle", "child") else ""),
                   (r.x + 42, r.y + 26), self.fs, COL["text"])
         self.button((r.right - 24, r.y + 4, 20, 20), "x", lambda: (setattr(self, "person", None), setattr(self, "follow", False)), True, "Close (Esc)", font=self.fs)
         self.button((r.right - 90, r.y + 4, 62, 20), "Following" if self.follow else "Follow", lambda: setattr(self, "follow", not self.follow), True,

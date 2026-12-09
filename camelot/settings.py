@@ -218,7 +218,7 @@ MERCHANT_GOLD = 2          # ...and gold each dawn per merchant
 
 # Everyday life: sleep at home at night, short breaks by day at the tavern, well, market or garden
 SLEEPERS = ("idle", "woodcutter", "mason", "miner", "farmer", "hunter", "scout", "baker", "merchant", "scholar", "smith",
-            "sawyer", "shepherd", "brickmaker", "weaver", "brewer", "toolmaker", "bowyer", "bladesmith", "armorer")
+            "sawyer", "shepherd", "brickmaker", "weaver", "brewer", "toolmaker", "bowyer", "bladesmith", "armorer", "child")
 BREAK_EVERY = (50, 110)    # seconds of work between breaks
 BREAK_LEN = 6.0            # seconds spent on a break
 BREAK_CHEER = 6            # mood from a break (more at a staffed tavern), fading over time
@@ -281,6 +281,16 @@ LEADER_RESPAWN = 10.0
 # without one. A house takes as many as the family needs, but each person over its room costs comfort.
 CROWD_COZY = 3             # cozy points lost per person over a house's room
 CROWD_MOOD = 10            # mood lost by people living in an overcrowded house
+# Children: partners who share a home have babies at dawn. A child eats, needs room and can't work
+# until it grows up after CHILD_DAYS days (its "year")
+CHILD_DAYS = 4             # game days from birth to grown up
+BIRTH_CHANCE = 0.3         # each dawn, per couple that can have one
+BIRTH_GAP = 3              # days between babies for the same couple
+BIRTH_FOOD = 2.0           # only with this many days of food in store
+CHILD_MAX = 3              # most children a couple will have
+CHILD_FOOD = 1             # eaten each dawn (adults eat FOOD_PER_SETTLER)
+CHILD_HP = 25
+CHILD_SPEED = 0.8          # of SETTLER_SPEED
 KIN_OVERFLOW = 0.25        # kin keep arriving past full housing, up to this share over it (slower)
 
 ARRIVAL_BASE = 40.0        # seconds between arrivals before bonuses
@@ -500,3 +510,7 @@ TECHS = {
     "toolmaking": dict(name="Fine Tools",       branch=4, col=4, tier=3, req=("weaving",),             cost=dict(iron=25, planks=20, tools=4), time=55, desc="Tools wear out half as fast and speed work by 30%, not 20%"),
     "banking":    dict(name="Banking",          branch=4, col=5, tier=4, req=("trade_routes", "coinage"), cost=dict(gold=250, cloth=10, bricks=20), time=70, desc="Markets and merchants bring in double gold"),
 }
+
+# children are not a job you can give out, but they have a colour and a name
+JOB_COLORS["child"] = (250, 200, 215)
+JOB_NAMES["child"] = "Child"

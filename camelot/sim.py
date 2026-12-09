@@ -90,6 +90,8 @@ class Settler:
         self.hp = S.SETTLER_HP
         self.max_hp = S.SETTLER_HP
         self.gear = set()               # arms and armor taken from the stores (S.GEAR)
+        self.child = False              # born here and not grown up yet: eats, can't work
+        self.born = None                # the day a child was born
         self.carry = 0
         self.carry_res = None
         self.timer = 0.0
@@ -578,7 +580,7 @@ class World:
 
     def train(self, s, dt):
         """Doing a job makes you better at it: levels 1-10, then a prestige star and a fresh climb."""
-        if s.job == "idle":
+        if s.job in ("idle", "child"):
             return
         k = s.skills.setdefault(s.job, [1, 0, 0.0])
         if k[0] >= S.SKILL_MAX and k[1] >= S.SKILL_STARS_MAX:
@@ -615,7 +617,7 @@ class World:
     @property
     def upkeep(self):
         """Food eaten at dawn."""
-        n = S.FOOD_PER_SETTLER * self.pop * (1 - S.BAKER_SAVE * min(S.BAKER_MAX, self.skilled("baker")))
+        n = (S.FOOD_PER_SETTLER * self.adults + S.CHILD_FOOD * len(self.children)) * (1 - S.BAKER_SAVE * min(S.BAKER_MAX, self.skilled("baker")))
         return math.ceil(n * 0.75) if self.has("smoking") else math.ceil(n)
 
     @property
@@ -669,6 +671,14 @@ class World:
     @property
     def pop(self):
         return len(self.settlers)
+
+    @property
+    def adults(self):
+        return sum(1 for s in self.settlers if not s.child)
+
+    @property
+    def children(self):
+        return [s for s in self.settlers if s.child]
 
     @property
     def guard_slots(self):
@@ -859,8 +869,8 @@ class World:
         if nxt is None:
             return "Already a castle"
         spec = S.TIERS[self.tier + 1]
-        if self.pop < spec["pop"]:
-            return f"Needs {spec['pop']} settlers"
+        if self.adults < spec["pop"]:
+            return f"Needs {spec['pop']} grown settlers"
         if not self.can_afford(nxt):
             return "Not enough resources"
         return None
@@ -896,6 +906,71 @@ class World:
         s.kin_of = self.society.on_join(s, kin)
         self.update_homes()
         return s
+
+    def birth(self, a, b):
+        """A couple has a baby: it joins their family and home, and needs a few days to grow up."""
+        name = self.name_pool.pop() if self.name_pool else "Villager"
+        if not self.name_pool:
+            self.name_pool = list(S.SETTLER_NAMES)
+        home = a.home if a.home in self.buildings else self.hall
+        x, y = self.door(home)
+        s = Settler(x, y, name)
+        s.child, s.born, s.job = True, self.day, "child"
+        s.hp = s.max_hp = S.CHILD_HP
+        self.settlers.append(s)
+        self.stats["births"] = self.stats.get("births", 0) + 1
+        self.society.on_birth(s, a, b)
+        self.update_homes()
+        self.fx("ring", x=x, y=y, r=18, ttl=0.6)
+        self.say(f"{a.name} and {b.name} had a baby, {s.name}. Grown up in {S.CHILD_DAYS} days.", "good")
+        return s
+
+    def couples(self):
+        """Partner pairs of grown-ups."""
+        by_id = {s.id: s for s in self.settlers}
+        out = []
+        for s in self.settlers:
+            for oid, bd in s.mind.bonds.items():
+                o = by_id.get(oid)
+                if bd.partner and o is not None and s.id < oid and not s.child and not o.child:
+                    out.append((s, o, bd))
+        return out
+
+    def births(self):
+        """At dawn, couples with room and food may have a baby."""
+        if self.res["food"] < self.upkeep * S.BIRTH_FOOD:
+            return
+        room = self.housing + max(2, int(self.housing * S.KIN_OVERFLOW))
+        for a, b, bd in self.couples():
+            if self.pop >= room:
+                return
+            kids = getattr(bd, "kids", 0)
+            if kids >= S.CHILD_MAX or self.day - getattr(bd, "last_birth", -99) < S.BIRTH_GAP:
+                continue
+            if self.rng.random() < S.BIRTH_CHANCE:
+                bd.kids, bd.last_birth = kids + 1, self.day
+                self.birth(a, b)
+
+    def grow_up(self):
+        for s in self.children:
+            if self.day - s.born >= S.CHILD_DAYS:
+                s.child, s.job = False, "idle"
+                frac = s.hp / s.max_hp
+                s.max_hp = S.SETTLER_HP
+                s.hp = s.max_hp * frac
+                if s.mind:
+                    s.mind.remember(self.time, "grew up")
+                self.fx("ring", x=s.x, y=s.y, r=22, ttl=0.6)
+                self.say(f"{s.name} has grown up and is ready to work.", "good")
+
+    def update_child(self, s, dt):
+        """Children play near home (or the hall) and do no work."""
+        if dist(s.x, s.y, *s.wander) < 6 or self.rng.random() < dt * 0.15:
+            a = self.rng.random() * math.tau
+            h = s.home if s.home is not None and s.home in self.buildings else self.hall
+            r = self.rng.uniform(20, 60) if h is not self.hall else self.rng.uniform(40, 90)
+            s.wander = (h.x + math.cos(a) * r, h.y + math.sin(a) * r)
+        self.move(s, *s.wander, S.SETTLER_SPEED * S.CHILD_SPEED, dt)
 
     def arrival_interval(self):
         v = S.ARRIVAL_BASE - 3.0 * self.tier - self.levels("tavern", lambda x: 5.0 + 4.0 * x)
@@ -1027,6 +1102,8 @@ class World:
             self.update_archer(s, dt)
         elif s.job == "healer":
             self.update_healer(s, dt)
+        elif s.job == "child":
+            self.update_child(s, dt)
         else:
             self.update_idle(s, dt)
 
@@ -1149,7 +1226,7 @@ class World:
 
     def wear_goods(self):
         """Dawn: tools wear out, cloth is worn, taverns pour ale."""
-        use = dict(tools=math.ceil(sum(1 for s in self.settlers if s.job != "idle") / S.TOOL_WEAR / (2 if self.has("toolmaking") else 1)),
+        use = dict(tools=math.ceil(sum(1 for s in self.settlers if s.job not in ("idle", "child")) / S.TOOL_WEAR / (2 if self.has("toolmaking") else 1)),
                    cloth=math.ceil(self.pop / S.CLOTH_USE), ale=S.ALE_USE * self.count("tavern"))
         for g, v in use.items():
             v = min(v, self.res[g])
@@ -1806,7 +1883,8 @@ class World:
         self.made, self.used = {}, {}
         eaten = self.upkeep
         bank = 2 if self.has("banking") else 1
-        gold = S.TAX_PER_SETTLER * self.pop + bank * self.levels("market", lambda x: int(self.pop * (1 + 0.5 * x)))
+        self.grow_up()
+        gold = S.TAX_PER_SETTLER * self.adults + bank * self.levels("market", lambda x: int(self.pop * (1 + 0.5 * x)))
         gold += round(S.MERCHANT_GOLD * self.skilled("merchant") * bank)
         if self.has("coinage"):
             gold += self.pop
@@ -1821,7 +1899,7 @@ class World:
             self.res["food"] = 0
             leave = max(1, short // S.FOOD_PER_SETTLER)
             # the unhappiest leave first
-            order = sorted(self.settlers, key=lambda o: o.mind.mood + self.rng.uniform(0, 15))
+            order = sorted(self.settlers, key=lambda o: (o.child, o.mind.mood + self.rng.uniform(0, 15)))   # children stay with family
             for s in order[:min(leave, len(self.settlers))]:
                 for g in s.gear:
                     self.res[g] += 1
@@ -1831,6 +1909,7 @@ class World:
                 self.society.on_leave(s)
                 self.stats["lost"] += 1
             self.say(f"Famine! {leave} settler(s) left in the night.", "bad")
+        self.births()
         if self.tier == len(S.TIERS) - 1 and self.stats["raids"] > 0:
             self.state = "won"
             self.say("Camelot stands. Your people have built a castle.", "good")

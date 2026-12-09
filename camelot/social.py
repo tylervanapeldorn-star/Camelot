@@ -105,6 +105,25 @@ class Society:
             self.note(f"{s.name} arrives, kin of {kin_of.name}")
         return kin_of
 
+    def on_birth(self, s, a, b):
+        """A baby of partners a and b: their family, a blend of their natures, close to its kin."""
+        w = self.w
+        s.mind = Mind(w.rng, a.mind.family)
+        for t in S.TRAITS:
+            v = (a.mind.traits[t] + b.mind.traits[t]) / 2 + w.rng.uniform(-0.2, 0.2)
+            s.mind.traits[t] = round(max(0.0, min(1.0, v)), 2)
+        fams = {a.mind.family, b.mind.family}
+        for o in w.settlers:
+            if o is not s and o.mind.family in fams:
+                bd = self.bond(s, o, kin=True)
+                bd.affinity = 70.0 if o in (a, b) else 55.0
+                bd.relabel()
+        s.mind.remember(w.time, f"born to {a.name} and {b.name}")
+        for p, q in ((a, b), (b, a)):
+            p.mind.remember(w.time, f"had a baby, {s.name}, with {q.name}")
+            p.mind.grief = max(0.0, p.mind.grief - 20)
+        self.note(f"{s.name} born to {a.name} and {b.name}")
+
     def bond(self, a, b, kin=False):
         """The shared Bond between two settlers, created if needed."""
         bd = a.mind.bonds.get(b.id)
@@ -199,7 +218,7 @@ class Society:
         if w.rng.random() < 0.04 * (a.mind.traits["temper"] + b.mind.traits["temper"]):
             delta -= 8.0                           # a quarrel
         bd.affinity = max(-100.0, min(100.0, bd.affinity + delta))
-        if (bd.affinity >= S.PARTNER_AT and not bd.kin and not bd.partner
+        if (bd.affinity >= S.PARTNER_AT and not bd.kin and not bd.partner and not a.child and not b.child
                 and not any(x.partner for x in a.mind.bonds.values())
                 and not any(x.partner for x in b.mind.bonds.values())):
             bd.partner = True

@@ -56,7 +56,7 @@ class Steward:
             return
         if w.phase != "day" or w.phase_t > S.DAY_LEN * 0.3 or w.tier < 2 or self.raid_soon():
             return
-        could = min(math.ceil(w.pop * (S.DEFENSE_SHARE_WAR + 0.03 * max(0, w.raid_stage()))),
+        could = min(math.ceil(w.adults * (S.DEFENSE_SHARE_WAR + 0.03 * max(0, w.raid_stage()))),
                     w.job_cap("guard") + w.job_cap("archer"))
         hx, hy = w.hall.x, w.hall.y      # hamlets only matter once they creep close
         targets = [c for c in w.rivals.camps if c.alive and (not c.is_hamlet or math.hypot(c.x - hx, c.y - hy) < w.radius + 900)]
@@ -103,7 +103,7 @@ class Steward:
     # ------------------------------------------------------------ jobs
     def plan_jobs(self):
         w = self.w
-        pop = w.pop
+        pop = w.adults                  # children can't work
         left = pop
         q = {j: 0 for j in S.JOBS}
 

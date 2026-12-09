@@ -356,12 +356,16 @@ CAMP_SECOND_DAY = 4        # the second band settles on this day
 CAMP_DIST = (2000, 2500)   # how far from the hall they settle
 CAMP_CORE = 40             # radius of the great tent you have to burn
 CAMP_LEVELS = [            # strength needed, tent hp, garrison size, towers, land radius
-    dict(name="Camp",     need=0,   hp=1500, garrison=4,  towers=0, radius=150),
-    dict(name="Village",  need=30,  hp=2500, garrison=7,  towers=1, radius=200),
-    dict(name="Stockade", need=70,  hp=3600, garrison=10, towers=2, radius=245),
-    dict(name="Keep",     need=120, hp=5000, garrison=14, towers=3, radius=290),
-    dict(name="Fortress", need=185, hp=7000, garrison=18, towers=4, radius=335),
+    dict(name="Camp",     need=0,   hp=1500, garrison=4,  towers=0, radius=170),
+    dict(name="Village",  need=30,  hp=2500, garrison=7,  towers=1, radius=245),
+    dict(name="Stockade", need=70,  hp=3600, garrison=10, towers=2, radius=320),
+    dict(name="Keep",     need=120, hp=5000, garrison=14, towers=3, radius=395),
+    dict(name="Fortress", need=185, hp=7000, garrison=18, towers=4, radius=470),
 ]
+CAMP_BORDER_SPEED = 12     # px per second a band's border pushes out (or is pushed back) toward its size
+CAMP_BORDER_GAP = 120      # a band's land stops this far short of your border and other bands' land
+CAMP_BORDER_MIN = 140      # however squeezed, a band keeps this much land
+CAMP_RING_WILDS = 0.00035  # new trees, rocks and berries per square px of newly claimed land
 CAMP_NAMES = ("the Black Boar", "the Red Hand", "the Wolf Clan", "the Ashen Men", "the Iron Crows")
 CAMP_COLORS = ((150, 40, 40), (120, 60, 140), (60, 60, 70), (170, 110, 40), (40, 90, 110))
 CAMP_GROWTH = 0.07         # strength per second

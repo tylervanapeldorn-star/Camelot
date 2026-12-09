@@ -64,6 +64,8 @@ class Camp:
         self.built = True                 # a war post starts as a site
         self.progress, self.work = 0.0, float(S.CAMP_POST_WORK)
         self.spots = 0                    # next lot on the camp's plan
+        self.land = float(S.CAMP_LEVELS[level]["radius"])   # how far its border reaches now (grows toward the level's size)
+        self.wild_r = self.land           # land out to here has had its wilds scattered
         self.hungry = 0                   # dawns in a row the band went short of food
         self.starved = 0                  # how many it has lost to hunger
 
@@ -80,7 +82,13 @@ class Camp:
         if self.is_hamlet:
             n = sum(1 for b in self.buildings if b.built)
             return min(S.HAMLET["radius_max"], S.HAMLET["radius"] + S.HAMLET["radius_per"] * n)
-        return S.CAMP_POST["radius"] if self.is_post else S.CAMP_LEVELS[self.level]["radius"]
+        return S.CAMP_POST["radius"] if self.is_post else self.land
+
+    @property
+    def wall_r(self):
+        """The palisade stands where the border was when it went up."""
+        p = next((b for b in self.buildings if b.kind == "palisade"), None)
+        return (getattr(p, "ring", None) or self.radius) * 0.88
 
     @property
     def title(self):
@@ -280,6 +288,41 @@ class Rivals:
     def clear_ground(self, x, y, r):
         self.w.nodes = [n for n in self.w.nodes if dist(n.x, n.y, x, y) > r + n.radius]
 
+    def border_goal(self, c):
+        """How far a band's land wants to reach: its level's size, short of your border and its neighbours'."""
+        w = self.w
+        goal = S.CAMP_LEVELS[c.level]["radius"]
+        goal = min(goal, dist(c.x, c.y, w.hall.x, w.hall.y) - w.radius - S.CAMP_BORDER_GAP)
+        for o in self.camps:
+            if o is not c and o.alive and not o.is_post:
+                goal = min(goal, dist(c.x, c.y, o.x, o.y) - o.radius - S.CAMP_BORDER_GAP * 0.5)
+        return max(S.CAMP_BORDER_MIN, goal)
+
+    def push_border(self, c, dt):
+        """The border creeps out after the band grows (or back when you crowd it), and new land brings new wilds."""
+        goal = self.border_goal(c)
+        if abs(goal - c.land) < 0.5:
+            return
+        step = S.CAMP_BORDER_SPEED * dt
+        c.land = min(goal, c.land + step) if goal > c.land else max(goal, c.land - step)
+        if c.land - c.wild_r >= 30:              # scatter woods, stone and berries over the new ring
+            self.ring_wilds(c, c.wild_r, c.land)
+            c.wild_r = c.land
+            self.land_t = 0.0
+
+    def ring_wilds(self, c, r0, r1):
+        from .sim import Node
+        w = self.w
+        n = int(math.pi * (r1 * r1 - r0 * r0) * S.CAMP_RING_WILDS + w.rng.random())
+        for _ in range(n):
+            kind = w.rng.choices(("tree", "rock", "berry"), weights=(6, 2, 1))[0]
+            a = w.rng.random() * math.tau
+            r = w.rng.uniform(r0, r1 + 40)
+            x, y = c.x + math.cos(a) * r, c.y + math.sin(a) * r
+            if 40 < x < S.WORLD_W - 40 and 40 < y < S.WORLD_H - 40 and dist(x, y, w.hall.x, w.hall.y) > w.radius + 200 \
+                    and not any(abs(x - b.x) < b.w / 2 + 20 and abs(y - b.y) < b.h / 2 + 20 for b in c.buildings):
+                w.nodes.append(Node(kind, x, y))
+
     def lot(self, c, kind):
         """Where the next building goes: towers round the edge, the rest in a spiral round the great tent."""
         if kind == "palisade":
@@ -312,7 +355,9 @@ class Rivals:
             return None
         b = CampBuilding(kind, spot[0], spot[1], built)
         b.home = c
-        if kind != "palisade":
+        if kind == "palisade":
+            b.ring = c.radius                # it goes up round the border as it is now
+        else:
             self.clear_ground(b.x, b.y, max(b.w, b.h) / 2 + 4)
         c.buildings.append(b)
         return b
@@ -591,7 +636,7 @@ class Rivals:
                     e.task = None
                     return
                 if t.kind == "palisade":
-                    r = c.radius * 0.88
+                    r = c.wall_r
                     spot = (c.x + math.cos(e.post) * r, c.y + math.sin(e.post) * r)
                 else:
                     spot = (t.x + math.cos(e.post) * (t.w / 2 + 6), t.y + math.sin(e.post) * (t.h / 2 + 6))
@@ -777,6 +822,7 @@ class Rivals:
         """A hamlet becomes the band's new main camp, a level down."""
         h.kind, h.post_of = "band", None
         h.level = max(0, old.level - 1)
+        h.land = h.wild_r = float(S.HAMLET["radius"])   # its border grows out from the hamlet's
         h.strength = float(S.CAMP_LEVELS[h.level]["need"])
         h.max_hp = float(S.CAMP_LEVELS[h.level]["hp"])
         h.hp = h.max_hp * 0.5
@@ -882,7 +928,8 @@ class Rivals:
         c.max_hp = float(S.CAMP_LEVELS[c.level]["hp"])
         c.hp = c.max_hp * frac
         w = self.w
-        w.say(f"{cap(c.name)} have grown into a {c.title.lower()} to the {w.compass(math.atan2(c.y - w.hall.y, c.x - w.hall.x))}.", "bad")
+        w.say(f"{cap(c.name)} have grown into a {c.title.lower()} to the {w.compass(math.atan2(c.y - w.hall.y, c.x - w.hall.x))}"
+              " and are pushing their border out.", "bad")
         if c.level in S.CAMP_POST_LEVELS or c.level in S.CAMP_MOODS[c.mood]["posts"]:
             c.want_post = True
         self.refresh_land()
@@ -942,6 +989,8 @@ class Rivals:
         for c in list(self.camps):
             if not c.alive:
                 continue
+            if not c.is_post and not c.is_hamlet:
+                self.push_border(c, dt)
             if not c.is_post:
                 land = sum(1 for n in w.nodes if n.alive and any(dist(n.x, n.y, h.x, h.y) < h.radius for h in c.homes()))
                 c.strength += dt * S.CAMP_GROWTH * (1 + min(S.CAMP_LAND_MAX, S.CAMP_LAND * land)) * (S.CAMP_HUNGRY_GROWTH if c.hungry else 1.0)

@@ -1022,10 +1022,10 @@ class Game:
         z = self.zoom
         pygame.draw.circle(scr, tuple(int(v * 0.5 + 60) for v in c.color), (sx, sy), R, 1)
         if c.stockade:
-            pygame.draw.circle(scr, (110, 80, 50), (sx, sy), int(c.radius * 0.88 * z), max(2, int(4 * z)))
+            pygame.draw.circle(scr, (110, 80, 50), (sx, sy), int(c.wall_r * z), max(2, int(4 * z)))
         if 0 < c.palisade < 1:          # palisade going up: stakes appear round the ring
-            pygame.draw.arc(scr, (110, 80, 50), pygame.Rect(sx - c.radius * 0.88 * z, sy - c.radius * 0.88 * z,
-                            c.radius * 1.76 * z, c.radius * 1.76 * z), 0, math.tau * c.palisade, max(2, int(4 * z)))
+            pygame.draw.arc(scr, (110, 80, 50), pygame.Rect(sx - c.wall_r * z, sy - c.wall_r * z,
+                            c.wall_r * 2 * z, c.wall_r * 2 * z), 0, math.tau * c.palisade, max(2, int(4 * z)))
         for b in c.buildings:
             if b.kind == "palisade":
                 continue
@@ -1094,6 +1094,9 @@ class Game:
             lines.append((f"Strength {int(c.strength)}" + (f" (grows at {nxt})" if nxt else " (at its peak)"), COL["dim"]))
             want = max(0, S.CAMP_HAMLETS[c.level] + mood["hamlets"])
             lines.append((f"Hamlets {len(c.hamlets())}/{want}" + ("" if want else " (wants none yet)"), COL["dim"]))
+            goal = rv.border_goal(c)
+            lines.append((f"Border reaches {int(c.radius)}" + (" and is pushing out" if goal > c.radius + 1 else " and is being pushed back" if goal < c.radius - 1
+                          else f" (full size {S.CAMP_LEVELS[c.level]['radius']})" if goal >= S.CAMP_LEVELS[c.level]["radius"] else " (hemmed in)"), COL["dim"]))
             lines.append((f"Next attack: " + ("tonight" if c.nights <= 1 else f"in {c.nights} nights"), COL["bad"]))
         fighters = sum(1 for s in w.settlers if s.job in ("guard", "archer"))
         lines.append((f"You have {fighters} fighters. It would take about {math.ceil(rv.threat(c))}.", COL["gold"]))

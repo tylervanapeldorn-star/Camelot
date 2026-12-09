@@ -92,6 +92,9 @@ class Settler:
         self.gear = set()               # arms and armor taken from the stores (S.GEAR)
         self.child = False              # born here and not grown up yet: eats, can't work
         self.born = None                # the day a child was born
+        self.age = 0.0                  # years (S.YEARS_PER_DAY a game day)
+        self.vigor = 0.5                # 0 frail .. 1 hardy: how long they will live (S.OLD_AGE)
+        self.wear = 0.0                 # years of life lost to wounds and famine
         self.carry = 0
         self.carry_res = None
         self.timer = 0.0
@@ -902,6 +905,8 @@ class World:
         if not self.name_pool:
             self.name_pool = list(S.SETTLER_NAMES)
         s = Settler(x, y, name)
+        s.age = self.rng.uniform(*S.ARRIVE_AGE)
+        s.vigor = round(self.rng.random(), 2)
         self.settlers.append(s)
         self.stats["settlers"] += 1
         s.kin_of = self.society.on_join(s, kin)
@@ -919,6 +924,7 @@ class World:
     def person_gone(self, s, how):
         if s.id in self.folk:
             self.folk[s.id]["gone"] = how
+            self.folk[s.id]["age"] = int(s.age)
 
     def family_tree(self, s):
         """Generations around a settler, as rows of ids (oldest first), plus links parent -> child."""
@@ -954,6 +960,7 @@ class World:
         x, y = self.door(home)
         s = Settler(x, y, name)
         s.child, s.born, s.job = True, self.day, "child"
+        s.vigor = round(max(0.0, min(1.0, (a.vigor + b.vigor) / 2 + self.rng.uniform(-0.2, 0.2))), 2)
         s.hp = s.max_hp = S.CHILD_HP
         self.settlers.append(s)
         self.stats["births"] = self.stats.get("births", 0) + 1
@@ -961,7 +968,7 @@ class World:
         self.remember_person(s, parents=(a, b))
         self.update_homes()
         self.fx("ring", x=x, y=y, r=18, ttl=0.6)
-        self.say(f"{a.name} and {b.name} had a baby, {s.name}. Grown up in {S.CHILD_DAYS} days.", "good")
+        self.say(f"{a.name} and {b.name} had a baby, {s.name}.", "good")
         return s
 
     def couples(self):
@@ -971,7 +978,8 @@ class World:
         for s in self.settlers:
             for oid, bd in s.mind.bonds.items():
                 o = by_id.get(oid)
-                if bd.partner and o is not None and s.id < oid and not s.child and not o.child:
+                if (bd.partner and o is not None and s.id < oid and not s.child and not o.child
+                        and s.age < S.FERTILE_AGE and o.age < S.FERTILE_AGE):
                     out.append((s, o, bd))
         return out
 
@@ -990,17 +998,49 @@ class World:
                 bd.kids, bd.last_birth = kids + 1, self.day
                 self.birth(a, b)
 
-    def grow_up(self):
-        for s in self.children:
-            if self.day - s.born >= S.CHILD_DAYS:
-                s.child, s.job = False, "idle"
-                frac = s.hp / s.max_hp
-                s.max_hp = S.SETTLER_HP
-                s.hp = s.max_hp * frac
-                if s.mind:
-                    s.mind.remember(self.time, "grew up")
-                self.fx("ring", x=s.x, y=s.y, r=22, ttl=0.6)
-                self.say(f"{s.name} has grown up and is ready to work.", "good")
+    def lifespan(self, s):
+        """The age this settler will die of old age, from their health."""
+        lo, hi = S.OLD_AGE
+        extra = S.HEALER_YEARS if any(o.job == "healer" for o in self.settlers) else 0.0
+        return lo + (hi - lo) * s.vigor - s.wear + extra
+
+    def health_word(self, s):
+        v = s.vigor - s.wear / 10
+        return "hardy" if v >= 0.7 else "sound" if v >= 0.35 else "frail"
+
+    def years_to_days(self, years):
+        return years / S.YEARS_PER_DAY
+
+    def age_tick(self):
+        """Once a second: children come of age, the old pass away."""
+        for s in list(self.settlers):
+            if s.child and self.day - s.born >= S.CHILD_DAYS:
+                self.grow_up(s)
+            elif not s.child and s.age >= self.lifespan(s):
+                self.die_of_age(s)
+
+    def die_of_age(self, s):
+        for g in s.gear:
+            self.res[g] += 1
+        s.gear.clear()
+        self.settlers.remove(s)
+        self.free_settler(s)
+        self.society.on_leave(s, died=True)
+        self.person_gone(s, "died")
+        self.stats["old_age"] = self.stats.get("old_age", 0) + 1
+        self.fx("ring", x=s.x, y=s.y, r=20, ttl=0.8)
+        self.say(f"{s.name} died of old age at {int(s.age)}.", "info")
+        self.update_homes()
+
+    def grow_up(self, s):
+        s.child, s.job, s.age = False, "idle", float(S.ADULT_AGE)
+        frac = s.hp / s.max_hp
+        s.max_hp = S.SETTLER_HP
+        s.hp = s.max_hp * frac
+        if s.mind:
+            s.mind.remember(self.time, "grew up")
+        self.fx("ring", x=s.x, y=s.y, r=22, ttl=0.6)
+        self.say(f"{s.name} has come of age ({S.ADULT_AGE}) and is ready to work.", "good")
 
     def update_child(self, s, dt):
         """Children play near home (or the hall) and do no work."""
@@ -1922,7 +1962,9 @@ class World:
         self.made, self.used = {}, {}
         eaten = self.upkeep
         bank = 2 if self.has("banking") else 1
-        self.grow_up()
+        for s in self.settlers:
+            if s.hp < s.max_hp / 3:
+                s.wear += S.WOUND_YEARS          # bad wounds shorten a life
         gold = S.TAX_PER_SETTLER * self.adults + bank * self.levels("market", lambda x: int(self.pop * (1 + 0.5 * x)))
         gold += round(S.MERCHANT_GOLD * self.skilled("merchant") * bank)
         if self.has("coinage"):
@@ -1936,6 +1978,8 @@ class World:
         else:
             short = eaten - self.res["food"]
             self.res["food"] = 0
+            for s in self.settlers:
+                s.wear += S.FAMINE_YEARS
             leave = max(1, short // S.FOOD_PER_SETTLER)
             # the unhappiest leave first
             order = sorted(self.settlers, key=lambda o: (o.child, o.mind.mood + self.rng.uniform(0, 15)))   # children stay with family
@@ -1981,6 +2025,7 @@ class World:
         if self.equip_t <= 0:
             self.equip_t = 1.0
             self.equip()
+            self.age_tick()
         self.phase_t += dt
         # day / night
         if self.phase == "day" and self.phase_t >= S.DAY_LEN:
@@ -2000,8 +2045,9 @@ class World:
                 self.raid_info = None
                 self.dawn()
         # arrivals
-        full = self.pop >= self.housing
-        overflow = self.pop < self.housing + max(2, int(self.housing * S.KIN_OVERFLOW)) and self.pop > 0
+        grown = self.adults                 # children don't keep newcomers away (they do crowd the houses)
+        full = grown >= self.housing
+        overflow = grown < self.housing + max(2, int(self.housing * S.KIN_OVERFLOW)) and grown > 0
         if (not full or overflow) and self.res["food"] > 0:
             self.arrival_t -= dt * (0.5 if full else 1.0)
             if self.arrival_t <= 0:
@@ -2017,6 +2063,10 @@ class World:
             self.assign_t = 1.0
             self.assign_jobs()
         self.update_leader(dt, move, act)
+        yrs = dt * S.YEARS_PER_DAY / (S.DAY_LEN + S.NIGHT_LEN)
+        for s in self.settlers:
+            if not s.child:                     # babies stay 0 until they jump to ADULT_AGE
+                s.age += yrs
         for s in list(self.settlers):
             self.update_settler(s, dt)
         for e in list(self.enemies):

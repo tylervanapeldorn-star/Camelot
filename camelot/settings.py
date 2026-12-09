@@ -281,11 +281,22 @@ LEADER_RESPAWN = 10.0
 # without one. A house takes as many as the family needs, but each person over its room costs comfort.
 CROWD_COZY = 3             # cozy points lost per person over a house's room
 CROWD_MOOD = 10            # mood lost by people living in an overcrowded house
+# Ages: everyone grows older, YEARS_PER_DAY years for each game day (day + night)
+YEARS_PER_DAY = 4.0        # grown-ups only: babies stay 0 for their first "year" (CHILD_DAYS), then jump to ADULT_AGE
+CHILD_DAYS = 4             # game days a baby stays a child (its "year")
+ADULT_AGE = 18             # the age a child jumps to when it comes of age
+ARRIVE_AGE = (18, 30)      # newcomers' ages
+OLD_AGE = (50, 60)         # people die of old age in this range: frail ones early, hardy ones late
+FERTILE_AGE = 45           # parents older than this have no more babies
+ELDER_AGE = 50             # shown as an elder on the person card
+WOUND_YEARS = 1.0          # years of life lost when someone is badly hurt (under a third of their health at dawn)
+FAMINE_YEARS = 1.0         # years of life everyone loses in a famine
+HEALER_YEARS = 2.0         # longer lives while a healer works in the settlement
 # Children: partners who share a home have babies at dawn. A child eats, needs room and can't work
-# until it grows up after CHILD_DAYS days (its "year")
-CHILD_DAYS = 4             # game days from birth to grown up
-BIRTH_CHANCE = 0.3         # each dawn, per couple that can have one
-BIRTH_GAP = 3              # days between babies for the same couple
+# until it is ADULT_AGE
+COURTING = 2.0             # extra liking per meeting between single grown-ups close in age (under FERTILE_AGE)
+BIRTH_CHANCE = 0.4         # each dawn, per couple that can have one
+BIRTH_GAP = 2              # days between babies for the same couple
 BIRTH_FOOD = 2.0           # only with this many days of food in store
 CHILD_MAX = 3              # most children a couple will have
 CHILD_FOOD = 1             # eaten each dawn (adults eat FOOD_PER_SETTLER)

@@ -207,6 +207,12 @@ class Society:
         for s in w.settlers:
             s.mind.mood = self.compute_mood(s)
 
+    def courting(self, a, b):
+        """Single grown-ups close in age take a shine to each other faster."""
+        if a.child or b.child or a.age >= S.FERTILE_AGE or b.age >= S.FERTILE_AGE or abs(a.age - b.age) > 12:
+            return False
+        return not any(x.partner for x in a.mind.bonds.values()) and not any(x.partner for x in b.mind.bonds.values())
+
     def interact(self, a, b):
         w = self.w
         bd = self.bond(a, b)
@@ -215,6 +221,8 @@ class Society:
         delta = 3.0 * self.compatibility(a, b) + w.rng.uniform(-1.5, 1.5)
         if bd.kin:
             delta += 0.5
+        elif self.courting(a, b):
+            delta += S.COURTING
         if w.rng.random() < 0.04 * (a.mind.traits["temper"] + b.mind.traits["temper"]):
             delta -= 8.0                           # a quarrel
         bd.affinity = max(-100.0, min(100.0, bd.affinity + delta))

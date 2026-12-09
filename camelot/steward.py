@@ -126,9 +126,10 @@ class Steward:
         give("smith", w.job_cap("smith") if pop >= 12 else 0)
         give("miner", min(w.job_cap("miner"), 1 + pop // 12) if pop >= 10 else 0)
         give("innkeeper", w.job_cap("innkeeper") if pop >= 8 else 0)
-        give("baker", w.job_cap("baker") if pop >= 8 else 0)
+        give("baker", w.job_cap("baker") if pop >= 8 and self.food_days() < 8 else 0)   # no bakers while the stores overflow
         give("merchant", w.job_cap("merchant") if pop >= 12 else 0)
         give("scholar", w.job_cap("scholar") if pop >= 14 and w.tech.current else 0)
+        give("woodcutter", pop // 10)      # a floor of woodcutters, so jobs in town never take every hand
         self.plan_crafters(give)
         # builders: one per ~25s of waiting work, at least one when anything waits
         work = self.site_work()

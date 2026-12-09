@@ -723,7 +723,7 @@ class Game:
             near = [s for s in w.settlers if not s.indoors and dist2(s.x, s.y, mx, my) < 100]
             if near:
                 s = min(near, key=lambda o: dist2(o.x, o.y, mx, my))
-                self.tooltip = f"{s.name}, {S.JOB_NAMES[s.job]}" + (f" {skill_str(s.skills.get(s.job))}" if s.job not in ("idle", "child") else f", grows up in {max(1, S.CHILD_DAYS - (w.day - s.born))}d" if s.child else "")
+                self.tooltip = f"{s.name}, {S.JOB_NAMES[s.job]}" + (f" {skill_str(s.skills.get(s.job))}" if s.job not in ("idle", "child") else "") + f", age {int(s.age)}"
                 other = sorted(((k[1], k[0], j) for j, k in s.skills.items() if j != s.job and (k[0] > 1 or k[1])), reverse=True)[:2]
                 if other:
                     self.tooltip += ". Also " + ", ".join(f"{S.JOB_NAMES[j].lower()} {skill_str(s.skills[j])}" for _, _, j in other)
@@ -902,7 +902,7 @@ class Game:
         kids = w.children
         if kids:
             soon = min(S.CHILD_DAYS - (w.day - c.born) for c in kids)
-            self.text(f"Children: {len(kids)} (next grows up in {max(1, soon)} day{'s' if soon > 1 else ''})", (PANEL_X + 12, y), self.fs, (250, 200, 215))
+            self.text(f"Children: {len(kids)} (next comes of age in {max(1, soon)} day{'s' if soon > 1 else ''})", (PANEL_X + 12, y), self.fs, (250, 200, 215))
             y += 18
         self.text(f"New settler in ~{max(0, int(w.arrival_t))}s" if w.pop < w.housing else "Full: only kin come. Build huts",
                   (PANEL_X + 12, y), self.fs, COL["dim"] if w.pop < w.housing else COL["bad"])
@@ -1113,9 +1113,12 @@ class Game:
         if m:
             word = "Happy" if m.mood >= 75 else "Content" if m.mood >= 55 else "Uneasy" if m.mood >= 35 else "Miserable"
             lines.append((f"Mood {round(m.mood)}: {word}" + (", grieving" if m.grief > 5 else ""), COL["good"] if m.mood >= 55 else COL["bad"] if m.mood < 35 else COL["gold"]))
+        life = w.lifespan(s)
+        lines.append((f"Age {int(s.age)}" + (", an elder" if s.age >= S.ELDER_AGE else "") + f". Health: {w.health_word(s)}"
+                      + ("" if s.child else f", likely to live to about {int(life)}"), COL["gold"] if life - s.age < 4 else COL["text"]))
         if s.child:
             left = S.CHILD_DAYS - (w.day - s.born)
-            lines.append((f"Born on day {s.born}. Grows up in {max(1, left)} day{'s' if left > 1 else ''}, then can work", (250, 200, 215)))
+            lines.append((f"Born on day {s.born}. Turns {S.ADULT_AGE} and can work in {max(1, left)} day{'s' if left > 1 else ''}", (250, 200, 215)))
         elif s.job != "idle":
             kk = k or [1, 0, 0]
             done = kk[0] >= S.SKILL_MAX and kk[1] >= S.SKILL_STARS_MAX
@@ -1212,8 +1215,8 @@ class Game:
                 pygame.draw.rect(scr, (60, 52, 40) if me else (34, 32, 38), box, border_radius=4)
                 pygame.draw.rect(scr, COL["gold"] if me else (70, 66, 74), box, 1, border_radius=4)
             col = COL["gold"] if me else COL["text"] if o else COL["dim"]
-            self.text(rec["name"], (box.centerx, box.y + 8), self.fs, col, center=True)
-            sub = ("Child" if o.child else S.JOB_NAMES[o.job]) if o else ("died" if rec["gone"] == "died" else "left")
+            self.text(rec["name"] + (f", {int(o.age)}" if o else ""), (box.centerx, box.y + 8), self.fs, col, center=True)
+            sub = ("Child" if o.child else S.JOB_NAMES[o.job]) if o else (f"died at {rec.get('age', '?')}" if rec["gone"] == "died" else "left")
             self.text(sub, (box.centerx, box.y + 22), self.fs, (250, 200, 215) if o and o.child else COL["dim"], center=True)
         if not any(label for label, _ in rows):
             self.text("No parents or children here yet", (r.x + 10, y + 2), self.fs, COL["dim"])

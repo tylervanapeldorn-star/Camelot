@@ -146,6 +146,11 @@ class Steward:
             out.append(("chapel", "healers"))
         if n("farm") * 2 < w.pop // 3:
             out.append(("farm", "food for a growing colony"))
+        cozy = w.cozy["level"] if w.cozy else 1
+        if w.pop >= 5 and cozy < 3 and n("garden") < 1 + w.pop // 8:
+            out.append(("garden", "your people need comfort"))
+        if w.tier >= 1 and cozy < 3 and n("well") < 1 + w.pop // 20:
+            out.append(("well", "a place to gather"))
         return out
 
     def plan_build(self):

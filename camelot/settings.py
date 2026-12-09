@@ -51,10 +51,45 @@ BUILDINGS = {
                        color=(140, 120, 70), desc="+3 archer slots. Archers shoot from range"),
     "forge":      dict(name="Forge",      key="F", build=20, size=(56, 46), cost=dict(wood=60, stone=60, gold=20), hp=260, tier=2, workers=2,
                        color=(90, 80, 80), desc="2 smiths: each gives +15% damage to guards, archers, towers"),
+    "garden":     dict(name="Garden",     key="V", build=4, size=(44, 34), cost=dict(wood=10, food=10),         hp=60, tier=0, deco=True,
+                       color=(110, 160, 80), desc="Flowers, herbs and a bench. +3 cozy"),
+    "well":       dict(name="Well",       key="N", build=8, size=(30, 30), cost=dict(wood=10, stone=25),        hp=200, tier=1, deco=True,
+                       color=(120, 130, 140), desc="A place to meet and gossip. +4 cozy"),
+    "statue":     dict(name="Statue",     key="M", build=20, size=(32, 32), cost=dict(stone=80, gold=40),       hp=400, tier=3, deco=True,
+                       color=(200, 200, 190), desc="A monument to your people. +8 cozy"),
     "chapel":     dict(name="Chapel",     key="C", build=24, size=(54, 62), cost=dict(wood=80, stone=120, gold=60), hp=300, tier=3,
                        color=(200, 195, 175), desc="+2 healer slots. Healers mend the wounded"),
 }
 WALL_GRID = 28
+
+# ---- Building upgrades -----------------------------------------------------------
+# Every building can go to level 3. Level 2 needs a Township, level 3 a Town.
+# Cost = building cost x1.5 for level 2, x2.5 plus some gold for level 3. Health +25% a level (walls +50%).
+UPGRADE_TIER = (0, 0, 1, 3)            # index = level being bought
+UPGRADE_COST_MULT = (0, 0, 1.5, 2.5)
+UPGRADE_DESC = dict(
+    hut="+1 housing and +1 cozy a level", farm="Farmers here work 25% faster a level", palisade="+50% health a level",
+    stonewall="+50% health a level", tower="+30% damage and +30 range a level",
+    storehouse="Each load dropped here brings +1 a level", tavern="Settlers arrive 4s sooner and +3 cozy a level",
+    barracks="+2 guard slots a level", market="+1 gold per 2 settlers each dawn a level", lodge="+1 hunter slot a level",
+    range="+2 archer slots a level", forge="+1 smith slot a level (and +1 to the smith cap)",
+    chapel="+1 healer slot, healing 30% faster and +3 cozy a level", garden="+3 cozy a level", well="+4 cozy a level",
+    statue="+8 cozy a level")
+JOB_EXTRA = dict(lodge=1, forge=1, range=2, chapel=1)   # extra job slots per level above 1
+
+# ---- Cozy level ------------------------------------------------------------------
+# Comfort points from homes, gathering places and decorations (x building level), plus 2 + 2 per settlement
+# tier, minus crowding, hunger and badly damaged buildings. Divided by the population (at least 4) it
+# picks a level, which changes how fast people work, how fast newcomers arrive and how happy everyone is.
+COZY_POINTS = dict(hut=1, tavern=3, chapel=3, market=2, garden=3, well=4, statue=8)
+COZY_LEVELS = (
+    dict(name="Bleak",   at=-99, work=0.9,  arrive=1.15, mood=-8),
+    dict(name="Plain",   at=0.3, work=1.0,  arrive=1.0,  mood=0),
+    dict(name="Homely",  at=0.6, work=1.05, arrive=0.95, mood=4),
+    dict(name="Cozy",    at=1.2, work=1.1,  arrive=0.9,  mood=8),
+    dict(name="Snug",    at=1.8, work=1.15, arrive=0.85, mood=12),
+    dict(name="Idyllic", at=2.6, work=1.2,  arrive=0.8,  mood=16),
+)
 
 # ---- People ------------------------------------------------------------------
 JOBS = ("woodcutter", "builder", "mason", "farmer", "hunter", "smith", "guard", "archer", "healer")

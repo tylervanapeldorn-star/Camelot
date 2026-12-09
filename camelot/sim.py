@@ -30,6 +30,7 @@ class Building:
         self.hp = self.max_hp
         self.cooldown = 0.0
         self.workers = []   # farm: assigned farmers
+        self.level = 1      # building upgrades go to 3
         # construction: a site does nothing until builders finish it
         self.work = spec.get("build", 0) if (spec and site) else 0
         self.progress = 0.0
@@ -234,6 +235,9 @@ class World:
         self.name_pool = list(S.SETTLER_NAMES)
         self.rng.shuffle(self.name_pool)
         self._gen_nodes()
+        self.cozy = None
+        self.cozy_t = 0.0
+        self.update_cozy()
         self.say("You arrive with nothing. Gather wood with SPACE near trees.", "info")
 
     # ------------------------------------------------------------ world gen
@@ -281,14 +285,98 @@ class World:
 
     @property
     def housing(self):
-        return self.tier_spec["housing"] + 3 * self.count("hut") + (4 if self.has("charter") else 0)
+        n = self.tier_spec["housing"] + (4 if self.has("charter") else 0)
+        return n + self.levels("hut", lambda x: 3 + x)
+
+    def levels(self, kind, f=lambda x: x):
+        """Sum of f(extra levels above 1) over the finished buildings of a kind."""
+        return sum(f(b.level - 1) for b in self.buildings if b.kind == kind and b.built)
+
+    # ------------------------------------------------------------ cozy level
+    def cozy_points(self):
+        pts = 2 + 2 * self.tier
+        for b in self.buildings:
+            if not b.built:
+                continue
+            pts += S.COZY_POINTS.get(b.kind, 0) * b.level
+            if b is not self.hall and b.hp < b.max_hp * 0.5 and not S.BUILDINGS.get(b.kind, {}).get("wall"):
+                pts -= 2
+        if self.pop > self.housing:
+            pts -= 3 * (self.pop - self.housing)
+        if self.res["food"] < self.upkeep:
+            pts -= math.ceil(self.pop * 0.5)
+        return pts
+
+    def update_cozy(self):
+        pts = self.cozy_points()
+        ratio = pts / max(4, self.pop)
+        lv = max(i for i, c in enumerate(S.COZY_LEVELS) if ratio >= c["at"])
+        old = self.cozy["level"] if self.cozy else None
+        self.cozy = dict(points=pts, ratio=ratio, level=lv)
+        if old is not None and lv > old:
+            self.say(f"Your people feel {S.COZY_LEVELS[lv]['name'].lower()}. Cozy level {lv}.", "good")
+        elif old is not None and lv < old:
+            self.say(f"Comfort slips: {S.COZY_LEVELS[lv]['name'].lower()}.", "bad")
+
+    @property
+    def cozy_spec(self):
+        return S.COZY_LEVELS[self.cozy["level"] if self.cozy else 1]
+
+    @property
+    def work_mult(self):
+        return self.cozy_spec["work"]
+
+    # ------------------------------------------------------------ building upgrades
+    def building_upgrade_cost(self, b):
+        if b.level >= 3:
+            return None
+        m = S.UPGRADE_COST_MULT[b.level + 1]
+        cost = {k: max(1, round(v * m)) for k, v in self.build_cost(b.kind).items()}
+        if b.level + 1 == 3:
+            cost["gold"] = cost.get("gold", 0) + 10 + round(sum(cost.values()) / 12)
+        return cost
+
+    def building_upgrade_error(self, b):
+        if b is self.hall:
+            return "Upgrade the hall with U"
+        if not b.built:
+            return "Still being built"
+        if b.level >= 3:
+            return "Fully upgraded"
+        need = S.UPGRADE_TIER[b.level + 1]
+        if need > self.tier:
+            return "Needs " + S.TIERS[need]["name"]
+        if not self.can_afford(self.building_upgrade_cost(b)):
+            return "Not enough resources"
+        return None
+
+    def upgrade_building(self, b):
+        err = self.building_upgrade_error(b)
+        if err:
+            return err
+        self.pay(self.building_upgrade_cost(b))
+        b.level += 1
+        spec = S.BUILDINGS[b.kind]
+        m = 1.5 if spec.get("wall") else 1.25
+        b.max_hp *= m
+        b.hp *= m
+        self.fx("puff", x=b.x, y=b.y)
+        self.fx("ring", x=b.x, y=b.y, r=40, ttl=0.5)
+        if not spec.get("wall"):
+            self.say(f"The {spec['name'].lower()} is now level {b.level}.", "good")
+        self.assign_t = 0
+        return None
+
+    def slots_of(self, b):
+        """Workers one building takes, including its upgrade levels."""
+        return self.slots(b.kind) + S.JOB_EXTRA.get(b.kind, 0) * (b.level - 1)
 
     # ------------------------------------------------------------ tech effects
     def has(self, tid):
         return self.tech.has(tid)
 
     def gather_time(self, res, base=None):
-        t = S.GATHER_TIME[res] if base is None else base
+        t = (S.GATHER_TIME[res] if base is None else base) / self.work_mult
         if (res == "wood" and self.has("axes")) or (res == "stone" and self.has("quarry")):
             t *= 0.7
         return t
@@ -305,7 +393,7 @@ class World:
 
     @property
     def farm_time(self):
-        return S.FARM_TIME * (0.6 if self.has("rotation") else 1.0)
+        return S.FARM_TIME * (0.6 if self.has("rotation") else 1.0) / self.work_mult
 
     def slots(self, kind):
         if kind == "farm" and self.has("plough"):
@@ -359,7 +447,7 @@ class World:
 
     @property
     def guard_slots(self):
-        return (S.GUARD_BASE_SLOTS + S.BARRACKS_SLOTS * self.count("barracks") + 2 * self.tier
+        return (S.GUARD_BASE_SLOTS + self.levels("barracks", lambda x: S.BARRACKS_SLOTS + 2 * x) + 2 * self.tier
                 + (2 if self.has("drills") else 0))
 
     def job_cap(self, job):
@@ -368,14 +456,14 @@ class World:
             return self.guard_slots
         if job in S.JOB_SLOTS:
             kind, n = S.JOB_SLOTS[job]
-            return n * self.count(kind)
+            return self.levels(kind, lambda x: n + S.JOB_EXTRA.get(kind, 0) * x)
         return 99
 
     @property
     def arms_bonus(self):
         """Damage multiplier from smiths working at forges."""
         smiths = sum(1 for s in self.settlers if s.job == "smith" and s.working)
-        return 1.0 + S.SMITH_BONUS * min(S.SMITH_MAX, smiths)
+        return 1.0 + S.SMITH_BONUS * min(S.SMITH_MAX + self.levels("forge"), smiths)
 
     def can_afford(self, cost):
         return all(self.res[k] >= v for k, v in cost.items())
@@ -460,7 +548,7 @@ class World:
         """Push a construction site forward; finishes it when the work is done."""
         if b.built:
             return
-        step = min(amount * (1.5 if self.has("guilds") else 1.0), b.work - b.progress)
+        step = min(amount * (1.5 if self.has("guilds") else 1.0) * self.work_mult, b.work - b.progress)
         b.progress += step
         b.hp = min(b.max_hp, b.hp + b.max_hp * (1 - S.SITE_START_HP) * step / b.work)
         if b.progress >= b.work - 1e-6:
@@ -551,8 +639,8 @@ class World:
         return s
 
     def arrival_interval(self):
-        v = S.ARRIVAL_BASE - 3.0 * self.tier - 5.0 * self.count("tavern")
-        return max(S.ARRIVAL_MIN, v) * (0.75 if self.has("tales") else 1.0)
+        v = S.ARRIVAL_BASE - 3.0 * self.tier - self.levels("tavern", lambda x: 5.0 + 4.0 * x)
+        return max(S.ARRIVAL_MIN, v) * (0.75 if self.has("tales") else 1.0) * self.cozy_spec["arrive"]
 
     def job_fit(self, s, job):
         """How well a settler suits a job, from their personality."""
@@ -662,7 +750,7 @@ class World:
         if s.carry >= self.carry_max or (s.carry > 0 and s.target is None and s.timer < 0):
             drop = self.nearest_dropoff(s.x, s.y)
             if self.move(s, drop.x, drop.y + drop.h / 2 + 6, S.SETTLER_SPEED, dt):
-                self.res[res] += s.carry
+                self.res[res] += s.carry + (drop.level - 1 if drop.kind == "storehouse" else 0)
                 s.carry = 0
                 s.target = None
                 s.timer = 0
@@ -699,9 +787,8 @@ class World:
         """The finished building of this kind the settler works at, claiming a free slot if needed."""
         b = s.target if isinstance(s.target, Building) and s.target in self.buildings else None
         if b is None:
-            slots = self.slots(kind)
             for c in self.buildings:
-                if c.kind == kind and c.built and len(c.workers) < slots:
+                if c.kind == kind and c.built and len(c.workers) < self.slots_of(c):
                     c.workers.append(s)
                     b = s.target = c
                     break
@@ -722,7 +809,7 @@ class World:
         fx = farm.x + (i - (n - 1) / 2) * (28 / (n - 1)) * (1.4 if n > 2 else 1.0)
         if self.move(s, fx, farm.y, S.SETTLER_SPEED, dt):
             s.timer += dt
-            if s.timer >= self.farm_time:
+            if s.timer >= self.farm_time / (1 + 0.25 * (farm.level - 1)):
                 s.timer = 0
                 self.res["food"] += 1
                 self.fx("text", x=s.x, y=s.y - 14, text="+1 food", color=(230, 200, 80), ttl=0.8)
@@ -744,7 +831,7 @@ class World:
                 s.phase = "hunt"
         elif s.phase == "hunt":
             s.timer += dt
-            if s.timer >= S.HUNT_TIME:
+            if s.timer >= S.HUNT_TIME / self.work_mult:
                 s.timer = 0
                 s.carry, s.carry_res = S.HUNT_FOOD + (2 if self.has("snares") else 0), "food"
                 s.phase = "back"
@@ -808,7 +895,8 @@ class World:
         if bd > S.HEAL_REACH:
             self.move(s, best.x, best.y, S.SETTLER_SPEED, dt)
             return
-        best.hp = min(best.max_hp, best.hp + S.HEAL_RATE * dt)
+        chapel_lv = max([b.level for b in self.buildings if b.kind == "chapel" and b.built] or [1])
+        best.hp = min(best.max_hp, best.hp + S.HEAL_RATE * (1 + 0.3 * (chapel_lv - 1)) * dt)
         s.timer += dt
         if s.timer >= 0.5:
             s.timer = 0
@@ -1109,11 +1197,11 @@ class World:
             if b.cooldown > 0:
                 continue
             spec = S.BUILDINGS["tower"]
-            foe = self.nearest_enemy(b.x, b.y, spec["range"] + self.shot_reach)
+            foe = self.nearest_enemy(b.x, b.y, spec["range"] + self.shot_reach + 30 * (b.level - 1))
             if foe:
                 b.cooldown = spec["rate"]
                 self.fx("shot", x=b.x, y=b.y - 14, x2=foe.x, y2=foe.y, ttl=0.12)
-                self.hit_enemy(foe, spec["damage"] * self.arms_bonus * self.shot_mult, b.x, b.y)
+                self.hit_enemy(foe, spec["damage"] * self.arms_bonus * self.shot_mult * (1 + 0.3 * (b.level - 1)), b.x, b.y)
 
     # ------------------------------------------------------------ main step
     def dawn(self):
@@ -1121,7 +1209,7 @@ class World:
         self.phase, self.phase_t = "day", 0.0
         self.trade.dawn()
         eaten = self.upkeep
-        gold = S.TAX_PER_SETTLER * self.pop + self.pop * self.count("market")
+        gold = S.TAX_PER_SETTLER * self.pop + self.levels("market", lambda x: int(self.pop * (1 + 0.5 * x)))
         if self.has("coinage"):
             gold += self.pop
         self.res["gold"] += gold
@@ -1191,6 +1279,10 @@ class World:
         self.update_towers(dt)
         self.society.update(dt)
         self.watchdog(dt)
+        self.cozy_t -= dt
+        if self.cozy_t <= 0:
+            self.cozy_t = 1.0
+            self.update_cozy()
         self.trade.update(dt)
         self.steward.update(dt)
         self.tech.update(dt)

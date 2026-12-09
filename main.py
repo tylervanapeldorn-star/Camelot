@@ -15,6 +15,7 @@ COL = dict(grass=(74, 110, 62), grass2=(68, 103, 57), ui=(30, 28, 34), ui2=(46, 
 RES_COL = dict(wood=(170, 120, 70), stone=(170, 170, 185), food=(220, 190, 80), gold=(240, 205, 80),
                crowns=(200, 215, 235))
 TRADE_RECT = pygame.Rect(170, 150, 560, 330)
+PICK_RECT = pygame.Rect(8, S.TOP_BAR + 22, 290, 140)
 TECH_RECT = pygame.Rect(14, 44, 1022, 580)
 BRANCH_COL = [(150, 110, 60), (150, 160, 60), (170, 70, 60), (90, 110, 170)]
 JOB_LABEL = dict(woodcutter="Woodcutters", builder="Builders", mason="Masons", farmer="Farmers", guard="Guards",
@@ -47,6 +48,7 @@ class Game:
         self.w = World()
         self.cam = [self.w.hall.x - VIEW_W / 2, self.w.hall.y - VIEW_H / 2]
         self.sel = None          # selected building kind
+        self.pick = None         # placed building clicked on (upgrade card)
         self.speed_i = 0
         self.zoom = 1.0
         self.ws = None           # off-screen surface the world is drawn on, scaled for zoom
@@ -110,11 +112,20 @@ class Game:
             self.flash(err)
         return err is None
 
+    def upgrade_pick(self):
+        b = self.pick
+        if not b:
+            self.flash("Click a building, then press Y to upgrade it")
+            return
+        err = self.w.upgrade_building(b)
+        self.flash(err or f"{S.BUILDINGS[b.kind]['name']} is now level {b.level}")
+
     def handle_event(self, ev):
         w = self.w
         if ev.type == pygame.KEYDOWN:
             if ev.key == pygame.K_ESCAPE:
                 self.sel = None
+                self.pick = None
                 self.trading = False
                 self.teching = False
             elif ev.key == pygame.K_k:
@@ -150,6 +161,8 @@ class Game:
                 err = w.upgrade()
                 if err:
                     self.flash(err)
+            elif ev.key == pygame.K_y:
+                self.upgrade_pick()
             elif ev.key == pygame.K_r and w.state != "playing":
                 self.new_game()
             elif ev.unicode:
@@ -170,6 +183,11 @@ class Game:
                 if self.sel and self.in_view(mx, my):
                     self.try_place(mx, my)
                     self.painting = bool(S.BUILDINGS[self.sel].get("wall"))
+                elif self.pick and PICK_RECT.collidepoint(mx, my):
+                    return
+                elif self.in_view(mx, my):
+                    b = w.building_at(*self.to_world(mx, my))
+                    self.pick = b if b and b is not w.hall else None
             elif ev.button == 3:
                 if self.teching:
                     cur = w.tech.current
@@ -182,6 +200,8 @@ class Game:
                 elif self.in_view(mx, my):
                     b = w.building_at(*self.to_world(mx, my))
                     if b and b is not w.hall:
+                        if b is self.pick:
+                            self.pick = None
                         was_site = not b.built
                         w.demolish(b)
                         self.flash("Site cancelled (full refund)" if was_site else "Demolished (half refunded)")
@@ -324,11 +344,30 @@ class Game:
                     pygame.draw.polygon(scr, (120, 70, 60), [(r.left, r.top), (r.right, r.top), (sx, r.top - 18)])
                     pygame.draw.line(scr, (240, 210, 90), (sx, sy - 12), (sx, sy + 8), 3)
                     pygame.draw.line(scr, (240, 210, 90), (sx - 7, sy - 5), (sx + 7, sy - 5), 3)
+                elif b.kind == "garden":
+                    for i, c in enumerate(((230, 90, 110), (240, 210, 80), (190, 120, 230), (250, 250, 240), (230, 90, 110))):
+                        fx, fy = r.left + 6 + (i * 9) % (r.w - 10), r.top + 7 + (i * 13) % (r.h - 12)
+                        pygame.draw.circle(scr, (50, 110, 45), (fx, fy), 5)
+                        pygame.draw.circle(scr, c, (fx, fy), 3)
+                elif b.kind == "well":
+                    pygame.draw.circle(scr, (110, 110, 120), (sx, sy), 11)
+                    pygame.draw.circle(scr, (40, 80, 140), (sx, sy), 7)
+                    pygame.draw.line(scr, (90, 60, 30), (r.left + 2, r.top - 6), (r.right - 2, r.top - 6), 3)
+                elif b.kind == "statue":
+                    pygame.draw.rect(scr, (120, 120, 125), (sx - 10, r.bottom - 10, 20, 8))
+                    pygame.draw.rect(scr, (200, 200, 205), (sx - 4, r.top + 8, 8, 16))
+                    pygame.draw.circle(scr, (200, 200, 205), (sx, r.top + 6), 5)
                 elif b.kind == "farm":
                     for i in range(1, 5):
                         pygame.draw.line(scr, (120, 100, 40), (r.left + 4, r.top + i * 11), (r.right - 4, r.top + i * 11), 2)
             if b.hp < b.max_hp:
                 self.bar(sx - 20, r.top - 8, 40, b.hp / b.max_hp, (210, 70, 60))
+            if b.level > 1:
+                for i in range(b.level):
+                    pygame.draw.circle(scr, (30, 25, 20), (r.left + 6 + i * 8, r.bottom - 6), 4)
+                    pygame.draw.circle(scr, COL["gold"], (r.left + 6 + i * 8, r.bottom - 6), 3)
+            if b is self.pick:
+                pygame.draw.rect(scr, COL["gold"], r.inflate(8, 8), 2)
         # settlers
         for s in w.settlers:
             if s.hidden:
@@ -433,7 +472,19 @@ class Game:
         r = self.text(f"Pop {w.pop}/{w.housing}", (x + 10, 8), self.f, COL["good"] if w.pop < w.housing else COL["dim"])
         x = r.right + 24
         upkeep = w.upkeep
-        self.text(f"Dawn upkeep: {upkeep} food", (x, 8), self.f, COL["bad"] if w.res["food"] < upkeep else COL["dim"])
+        r = self.text(f"Upkeep {upkeep} food", (x, 8), self.f, COL["bad"] if w.res["food"] < upkeep else COL["dim"])
+        x = r.right + 20
+        cz, cs = w.cozy, w.cozy_spec
+        lv = cz["level"] if cz else 1
+        heart = (230, 110, 120) if lv >= 3 else (200, 170, 120) if lv >= 1 else COL["bad"]
+        pygame.draw.circle(scr, heart, (x + 4, 15), 4)
+        pygame.draw.circle(scr, heart, (x + 10, 15), 4)
+        pygame.draw.polygon(scr, heart, [(x, 16), (x + 14, 16), (x + 7, 24)])
+        r = self.text(f"{cs['name']}", (x + 20, 8), self.f, heart)
+        if pygame.Rect(x - 2, 4, r.right - x + 4, 26).collidepoint(self.mouse_pos()):
+            self.tooltip = (f"Cozy level {lv}: {cz['points'] if cz else 0} comfort for {w.pop} people. "
+                            f"Work x{cs['work']:.2f}, arrivals x{cs['arrive']:.2f}, mood {cs['mood']:+d}. "
+                            "Huts, taverns, chapels, markets, gardens, wells, statues and upgrades help")
         # day clock
         if w.phase == "day":
             frac, label, c = w.phase_t / S.DAY_LEN, f"Day {w.day}", (240, 210, 110)
@@ -589,6 +640,10 @@ class Game:
         hp = w.hall.hp / w.hall.max_hp
         self.text("Hall", (12, S.TOP_BAR + 6), self.fs)
         self.bar(42, S.TOP_BAR + 9, 120, hp, (210, 70, 60) if hp < 0.4 else (90, 190, 90))
+        if self.pick and (self.pick not in w.buildings):
+            self.pick = None
+        if self.pick:
+            self.draw_pick()
         if self.msg[1] > 0:
             self.text(self.msg[0], (PANEL_X // 2, S.TOP_BAR + 40), self.fb, COL["gold"], center=True)
         if self.trading:
@@ -609,14 +664,14 @@ class Game:
                 "Survive nightly raids: looters, rebels, warbands and finally armies.", "",
                 "WASD / arrows  move your leader (auto-attacks nearby foes)",
                 "SPACE (hold)   gather from nearby trees, rocks, berries",
-                "1-9, 0, B, F, C  pick a building, click the map to place a site, right-click to remove",
+                "1-9, 0, B, F, V, N, M, C  pick a building, click the map to place it, right-click to remove",
+                "Click a building, then Y to upgrade it (3 levels). Gardens, wells and statues make it cozier",
                 "Builders       construct sites and repair damage. Hold SPACE at a site to build it yourself",
                 "Walls          drag with the mouse to paint a line",
                 "Jobs panel     set how many of each job you want (hover a job to see what it does)",
                 "Hunters, smiths, archers and healers need a lodge, forge, archery range or chapel",
                 "Mouse wheel or +/-  zoom     TAB or the x1-x8 buttons  game speed",
-                "J / G          auto jobs / auto build on or off (the steward runs the colony by need)",
-                "T              trade goods for crowns, the coin every community takes (caravan or Market)",
+                "J / G  auto jobs / auto build     T  trade for crowns (caravan or Market)",
                 "K              tech tree: research better tools, farming, weapons and laws",
                 "X              return to the hall if you get boxed in   U upgrade   P pause   H help", "",
                 "Settlers need housing (huts) and eat 2 food each dawn. Starved settlers leave.",
@@ -629,6 +684,36 @@ class Game:
                 f"Days survived: {w.day}   Raids: {w.stats['raids']}",
                 f"Foes defeated: {w.stats['kills']}   Settlers joined: {w.stats['settlers']}",
                 "", "Press R to start again"])
+
+    def draw_pick(self):
+        w, scr, b = self.w, self.screen, self.pick
+        spec = S.BUILDINGS[b.kind]
+        r = PICK_RECT
+        pygame.draw.rect(scr, (24, 22, 28), r)
+        pygame.draw.rect(scr, COL["gold"], r, 1)
+        x, y = r.x + 10, r.y + 6
+        self.text(f"{spec['name']}  level {b.level}/3", (x, y), self.f, COL["gold"])
+        self.button((r.right - 24, r.y + 4, 20, 20), "x", lambda: setattr(self, "pick", None), True, "Close (Esc)", font=self.fs)
+        y += 22
+        if not b.built:
+            self.text("Under construction", (x, y), self.fs, COL["dim"])
+            return
+        desc = S.UPGRADE_DESC.get(b.kind, "")
+        cz = S.COZY_POINTS.get(b.kind, 0)
+        self.text(f"Health {int(b.hp)}/{int(b.max_hp)}" + (f"   Cozy +{cz * b.level}" if cz else ""), (x, y), self.fs, COL["dim"])
+        y += 16
+        for ln in self.wrap("Each level: " + desc, r.w - 20, self.fs):
+            self.text(ln, (x, y), self.fs)
+            y += 15
+        cost = w.building_upgrade_cost(b)
+        if cost is None:
+            self.text("Fully upgraded", (x, r.bottom - 26), self.fs, COL["good"])
+            return
+        err = w.building_upgrade_error(b)
+        self.text("Cost: " + self.cost_str(cost), (x, r.bottom - 48), self.fs,
+                  COL["good"] if w.can_afford(cost) else COL["bad"])
+        self.button((x, r.bottom - 30, r.w - 20, 24), f"[Y] Upgrade to level {b.level + 1}", self.upgrade_pick,
+                    err is None, err or "Upgrade this building", font=self.fs)
 
     def draw_trade(self):
         w, scr = self.w, self.screen

@@ -664,7 +664,7 @@ class World:
             self.res[k] -= v
 
     def dropoffs(self):
-        return [b for b in self.buildings if b.kind in ("hall", "storehouse") and b.built]
+        return [b for b in self.buildings if b.kind in ("hall", "storehouse", "outpost") and b.built]
 
     def nearest_dropoff(self, x, y):
         return min(self.dropoffs(), key=lambda b: dist(x, y, b.x, b.y))
@@ -697,8 +697,11 @@ class World:
             return "Needs " + S.TIERS[spec["tier"]]["name"]
         if not self.can_afford(self.build_cost(kind)):
             return "Not enough resources"
-        if dist(x, y, self.hall.x, self.hall.y) > self.radius:
-            return "Too far from the hall"
+        if kind == "outpost":
+            if not self.outpost_reach(x, y):
+                return f"Too far: outposts go up to {S.OUTPOST_REACH} past your border or another outpost"
+        elif not self.in_zone(x, y):
+            return "Outside your land (an outpost lets you build further out)"
         w, h = spec["size"]
         rect = (x - w / 2, y - h / 2, w, h)
         for b in self.buildings:
@@ -716,6 +719,24 @@ class World:
             if rect_circle_dist(rect, e.x, e.y) < e.radius + 2:
                 return "Someone is in the way"
         return None
+
+    # ------------------------------------------------------------ outposts
+    def outposts(self):
+        return [b for b in self.buildings if b.kind == "outpost" and b.built]
+
+    def outpost_radius(self, b):
+        return S.OUTPOST_RADIUS + S.OUTPOST_RADIUS_LEVEL * (b.level - 1)
+
+    def in_zone(self, x, y):
+        """Inside your border or a finished outpost's ring: you can build here."""
+        if dist(x, y, self.hall.x, self.hall.y) <= self.radius:
+            return True
+        return any(dist(x, y, b.x, b.y) <= self.outpost_radius(b) for b in self.outposts())
+
+    def outpost_reach(self, x, y):
+        if dist(x, y, self.hall.x, self.hall.y) <= self.radius + S.OUTPOST_REACH:
+            return True
+        return any(dist(x, y, b.x, b.y) <= self.outpost_radius(b) + S.OUTPOST_REACH for b in self.outposts())
 
     def snap(self, kind, x, y):
         if S.BUILDINGS[kind].get("wall"):
@@ -1632,12 +1653,12 @@ class World:
     # ------------------------------------------------------------ towers
     def update_towers(self, dt):
         for b in self.buildings:
-            if b.kind != "tower" or not b.built:
+            if b.kind not in ("tower", "outpost") or not b.built:
                 continue
             b.cooldown = max(0, b.cooldown - dt)
             if b.cooldown > 0:
                 continue
-            spec = S.BUILDINGS["tower"]
+            spec = S.BUILDINGS[b.kind]
             foe = self.nearest_enemy(b.x, b.y, spec["range"] + self.shot_reach + 30 * (b.level - 1))
             if foe:
                 b.cooldown = spec["rate"]

@@ -160,6 +160,8 @@ class Steward:
                 out.append(("forge", "better weapons"))
             if n("market") < 1:
                 out.append(("market", "gold"))
+        if w.tier >= 2 and w.pop >= 15 and n("outpost") < (1 if w.tier < 4 else 2) and self.outpost_target():
+            out.append(("outpost", "reach far-off riches"))
         if w.tier >= 3 and n("chapel") < 1:
             out.append(("chapel", "healers"))
         if n("farm") * 2 < w.pop // 3:
@@ -182,7 +184,7 @@ class Steward:
             spot = self.find_spot(kind)
             if spot and w.build(kind, *spot) is None:
                 self.reason = f"{spec['name']}: {why}"
-                w.say(f"Your steward orders a {spec['name'].lower()} ({why}).", "info")
+                w.say(f"Your steward orders {'an' if spec['name'][0] in 'AEIOU' else 'a'} {spec['name'].lower()} ({why}).", "info")
                 return
 
     def keep(self):
@@ -262,9 +264,33 @@ class Steward:
             out.append((x, y))
         return out
 
+    def outpost_target(self):
+        """The richest patch of open iron, gold, clay or stone outside your land that an outpost could claim."""
+        w = self.w
+        far = [n for n in w.nodes if n.alive and w.node_open(n) and n.resource in ("iron", "gold", "clay", "stone")
+               and not w.in_zone(n.x, n.y) and w.outpost_reach(n.x, n.y)]
+        best, score = None, 0
+        for n in far:
+            sc = sum((3 if o.resource in ("iron", "gold") else 1) for o in far if math.hypot(n.x - o.x, n.y - o.y) < S.OUTPOST_RADIUS * 0.8)
+            sc -= math.hypot(n.x - w.hall.x, n.y - w.hall.y) / 400
+            if sc > score:
+                best, score = n, sc
+        return best if score >= 3 else None
+
     def find_spot(self, kind):
         """The first free planned lot; failing that, any free spot inside the border."""
         w = self.w
+        if kind == "outpost":
+            n = self.outpost_target()
+            if n is None:
+                return None
+            for r in (50, 75, 100, 130):
+                for i in range(12):
+                    a = i * math.tau / 12
+                    x, y = n.x + math.cos(a) * r, n.y + math.sin(a) * r
+                    if w.placement_error(kind, x, y) is None:
+                        return x, y
+            return None
         for x, y in self.plan_lots(kind):
             if w.placement_error(kind, x, y) is None:
                 return x, y

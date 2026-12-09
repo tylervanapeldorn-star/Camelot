@@ -332,6 +332,12 @@ class Game:
                     pygame.draw.rect(scr, COL["grass2"], (gx, gy, g, g))
         hx, hy = self.to_screen(w.hall.x, w.hall.y)
         pygame.draw.circle(scr, (96, 135, 80), (hx, hy), w.radius, 3)
+        for b in w.outposts():                      # outpost rings: more land to build on
+            pygame.draw.circle(scr, (110, 140, 90), self.to_screen(b.x, b.y), int(w.outpost_radius(b)), 2)
+        if self.sel == "outpost":                   # where a new outpost may go
+            pygame.draw.circle(scr, (200, 180, 110), (hx, hy), int(w.radius + S.OUTPOST_REACH), 1)
+            for b in w.outposts():
+                pygame.draw.circle(scr, (200, 180, 110), self.to_screen(b.x, b.y), int(w.outpost_radius(b) + S.OUTPOST_REACH), 1)
         # the main streets of the town plan, crossing at the hall
         st, R_ = S.STREET_HALF, int(w.radius)
         for rr in ((hx - R_, hy - st, 2 * R_, 2 * st), (hx - st, hy - R_, 2 * st, 2 * R_)):
@@ -416,6 +422,10 @@ class Game:
                 pygame.draw.rect(scr, (30, 25, 20), r, 2)
                 if b.kind == "tower":
                     pygame.draw.circle(scr, (220, 220, 200), (sx, sy), 6)
+                elif b.kind == "outpost":
+                    pygame.draw.polygon(scr, (90, 65, 40), [(r.left - 2, r.top + 4), (r.right + 2, r.top + 4), (sx, r.top - 12)])
+                    pygame.draw.line(scr, (60, 40, 25), (sx, r.top - 12), (sx, r.top - 28), 2)
+                    pygame.draw.polygon(scr, (60, 110, 200), [(sx, r.top - 28), (sx + 12, r.top - 24), (sx, r.top - 20)])
                 elif b.kind == "lodge":
                     pygame.draw.polygon(scr, (80, 60, 35), [(r.left, r.top), (r.right, r.top), (sx, r.top - 14)])
                     pygame.draw.line(scr, (230, 220, 190), (sx - 8, sy - 6), (sx - 3, sy + 2), 2)
@@ -849,8 +859,9 @@ class Game:
                 "Survive nightly raids: looters, rebels, warbands and finally armies.", "",
                 "WASD / arrows  move your leader (auto-attacks nearby foes)",
                 "SPACE (hold)   gather from nearby trees, rocks, berries",
-                "1-9, 0, L, B, F, O, I, Q, V, N, M, C  pick a building, click the map to place it, right-click to remove",
+                "1-9, 0, L, B, F, O, I, Q, Z, V, N, M, C  pick a building, click the map to place it, right-click to remove",
                 "Click a building, then Y to upgrade it (3 levels). Gardens, wells and statues make it cozier",
+                "Outpost (Z)    claims land away from the hall: build inside its ring, drop off goods, it shoots raiders",
                 "Click a person  see their job, skill, mood, personality, family and friends (Follow keeps the camera on them)",
                 "Skill   people get better at a job by doing it (levels 1-10). Masters then earn prestige stars. Hover someone to see",
                 "Builders       construct sites and repair damage. Hold SPACE at a site to build it yourself",

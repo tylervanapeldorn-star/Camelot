@@ -59,6 +59,9 @@ BUILDINGS = {
                        color=(120, 130, 140), desc="A place to meet and gossip. +4 cozy"),
     "statue":     dict(name="Statue",     key="M", build=20, size=(32, 32), cost=dict(stone=80, gold=40),       hp=400, tier=3, deco=True,
                        color=(200, 200, 190), desc="A monument to your people. +8 cozy"),
+    "outpost":    dict(name="Outpost",    key="Z", build=22, size=(44, 44), cost=dict(wood=70, stone=40, food=20), hp=360, tier=1,
+                       color=(120, 90, 60), range=210, damage=8, rate=1.4,
+                       desc="Claims land away from the hall: build inside its ring, drop off goods there, it shoots raiders"),
     "mine":       dict(name="Mine",       key="Q", build=18, size=(50, 44), cost=dict(wood=60, stone=40),         hp=240, tier=2, workers=3,
                        color=(110, 95, 85), desc="3 miners dig iron (and gold from veins, from Town)"),
     "bakery":     dict(name="Bakery",     key="O", build=14, size=(50, 42), cost=dict(wood=40, stone=20, clay=15), hp=180, tier=1, workers=2,
@@ -84,7 +87,11 @@ UPGRADE_DESC = dict(
     range="+2 archer slots a level", forge="+1 smith slot a level (and +1 to the smith cap)",
     chapel="+1 healer slot, healing 30% faster and +3 cozy a level", bakery="+1 baker slot a level",
     school="+1 scholar slot a level", mine="+1 miner slot a level", garden="+3 cozy a level", well="+4 cozy a level",
-    statue="+8 cozy a level")
+    statue="+8 cozy a level", outpost="+60 to its ring and +30% damage a level")
+# outposts: build away from the hall
+OUTPOST_RADIUS = 210       # the ring around a finished outpost where you can build
+OUTPOST_RADIUS_LEVEL = 60  # more ring per upgrade level
+OUTPOST_REACH = 500        # an outpost can go this far past your border or another outpost's ring
 JOB_EXTRA = dict(lodge=1, forge=1, range=2, chapel=1, scoutcamp=1, bakery=1, school=1, tavern=1, market=1, mine=1)   # extra job slots per level above 1
 
 # ---- Cozy level ------------------------------------------------------------------

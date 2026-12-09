@@ -1,7 +1,7 @@
 """All tunable numbers live here so balancing never means digging through game logic."""
 
 SCREEN_W, SCREEN_H = 1280, 720
-WORLD_W, WORLD_H = 2600, 2000
+WORLD_W, WORLD_H = 4000, 3000
 FPS = 60
 
 TOP_BAR = 34
@@ -47,6 +47,8 @@ BUILDINGS = {
                        color=(140, 140, 150), desc="Strong wall. Drag to paint"),
     "lodge":      dict(name="Hunting Lodge", key="0", build=10, size=(52, 42), cost=dict(wood=25),               hp=140, tier=0, workers=2,
                        color=(115, 90, 55), desc="2 hunters bring back game for food"),
+    "scoutcamp":  dict(name="Scout Camp", key="L", build=10, size=(44, 40), cost=dict(wood=30, food=10),       hp=140, tier=0, workers=2,
+                       color=(150, 120, 70), desc="2 scouts explore the wilds for supplies and lost people"),
     "range":      dict(name="Archery Range", key="B", build=16, size=(70, 46), cost=dict(wood=60, stone=10),     hp=220, tier=1,
                        color=(140, 120, 70), desc="+3 archer slots. Archers shoot from range"),
     "forge":      dict(name="Forge",      key="F", build=20, size=(56, 46), cost=dict(wood=60, stone=60, gold=20), hp=260, tier=2, workers=2,
@@ -72,10 +74,11 @@ UPGRADE_DESC = dict(
     stonewall="+50% health a level", tower="+30% damage and +30 range a level",
     storehouse="Each load dropped here brings +1 a level", tavern="Settlers arrive 4s sooner and +3 cozy a level",
     barracks="+2 guard slots a level", market="+1 gold per 2 settlers each dawn a level", lodge="+1 hunter slot a level",
+    scoutcamp="+1 scout slot and scouts see 25% further a level",
     range="+2 archer slots a level", forge="+1 smith slot a level (and +1 to the smith cap)",
     chapel="+1 healer slot, healing 30% faster and +3 cozy a level", garden="+3 cozy a level", well="+4 cozy a level",
     statue="+8 cozy a level")
-JOB_EXTRA = dict(lodge=1, forge=1, range=2, chapel=1)   # extra job slots per level above 1
+JOB_EXTRA = dict(lodge=1, forge=1, range=2, chapel=1, scoutcamp=1)   # extra job slots per level above 1
 
 # ---- Cozy level ------------------------------------------------------------------
 # Comfort points from homes, gathering places and decorations (x building level), plus 2 + 2 per settlement
@@ -92,10 +95,10 @@ COZY_LEVELS = (
 )
 
 # ---- People ------------------------------------------------------------------
-JOBS = ("woodcutter", "builder", "mason", "farmer", "hunter", "smith", "guard", "archer", "healer")
+JOBS = ("woodcutter", "builder", "mason", "farmer", "hunter", "scout", "smith", "guard", "archer", "healer")
 JOB_COLORS = dict(idle=(220, 220, 200), woodcutter=(90, 170, 70), mason=(150, 150, 170),
                   farmer=(230, 200, 80), guard=(70, 120, 220), builder=(225, 130, 55),
-                  hunter=(120, 150, 60), smith=(120, 110, 120), archer=(60, 160, 170), healer=(235, 235, 245))
+                  hunter=(120, 150, 60), scout=(215, 165, 95), smith=(120, 110, 120), archer=(60, 160, 170), healer=(235, 235, 245))
 JOB_RESOURCE = dict(woodcutter="wood", mason="stone", farmer="food")
 GATHER_TIME = dict(wood=0.7, stone=0.9, food=0.6)   # seconds per unit
 CARRY = 5
@@ -120,11 +123,32 @@ REPAIR_RATE = 10           # hp per second a builder restores when no sites are 
 BUILD_REACH = 14           # how close (to the edge) a builder must stand to work
 
 # Jobs that need a building: slots per building (the job's cap is the sum)
-JOB_SLOTS = dict(hunter=("lodge", 2), smith=("forge", 2), archer=("range", 3), healer=("chapel", 2))
+JOB_SLOTS = dict(hunter=("lodge", 2), scout=("scoutcamp", 2), smith=("forge", 2), archer=("range", 3), healer=("chapel", 2))
 HUNT_TIME = 3.0            # seconds spent hunting out past the border
 HUNT_FOOD = 4              # food per trip
 SMITH_BONUS = 0.15         # damage bonus per working smith
 SMITH_MAX = 4              # most smiths that count
+# Scouts range far past the border, spot finds and bring them home (World.update_scout)
+SCOUT_SPEED = 135
+SCOUT_HP = 50
+SCOUT_SIGHT = 260          # how close a scout must pass to spot a find
+LEADER_SIGHT = 180         # the leader spots finds too, and loots them by walking up to them
+SCOUT_SEARCH = 4.0         # seconds spent searching a find
+SCOUT_RANGE = (380, 1700)  # how far past the border scouts explore
+FINDS_START = 14           # finds scattered across the wilds at the start
+FINDS_MAX = 20
+FINDS_PER_DAWN = 1         # new finds that turn up each dawn
+FIND_MIN_DIST = 850        # finds are at least this far from the hall
+# kind: weight, supplies (low, high) per resource, people (low, high)
+FINDS = {
+    "cache":     dict(name="abandoned cache",  weight=4, supplies=dict(wood=(25, 50), stone=(10, 30)), people=(0, 0)),
+    "ruins":     dict(name="old ruins",        weight=3, supplies=dict(stone=(35, 70), gold=(10, 30)), people=(0, 0)),
+    "orchard":   dict(name="wild orchard",     weight=3, supplies=dict(food=(30, 60)), people=(0, 0)),
+    "wreck":     dict(name="wrecked cart",     weight=2, supplies=dict(gold=(20, 45), crowns=(5, 15)), people=(0, 0)),
+    "survivors": dict(name="lost travellers",  weight=3, supplies=dict(), people=(1, 3)),
+    "hermit":    dict(name="hermit's hut",     weight=1, supplies=dict(food=(10, 25)), people=(1, 1)),
+}
+
 ARCHER_HP = 60
 ARCHER_DAMAGE = 8
 ARCHER_RANGE = 175
@@ -165,6 +189,7 @@ RAID_STAGES = [
     dict(title="The royal army", pool=["soldier", "knight"]),
 ]
 FIRST_RAID_NIGHT = 2
+RAID_SPAWN_DIST = 1300     # raiders appear this far out (or at the map edge if nearer)
 
 SETTLER_NAMES = (
     "Alda Ashby Bennet Brom Cedric Cora Dunstan Edith Elric Elsa Emma Finn Gareth Gwen Hal Hilda Ivo "

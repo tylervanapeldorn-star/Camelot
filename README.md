@@ -9,7 +9,7 @@ Start with nothing, grow a camp into a castle, and defend it with the people who
 ## Controls
 - WASD / arrows: move your leader (auto-attacks foes in reach)
 - Hold SPACE: gather from nearby trees, rocks and berries
-- 1-9, 0, B, F, V, N, M, C or click the bottom bar: choose a building, click to place a construction site, right-click a building to remove it (cancelling an unfinished site refunds it in full). Drag to paint walls.
+- 1-9, 0, L, B, F, V, N, M, C or click the bottom bar: choose a building, click to place a construction site, right-click a building to remove it (cancelling an unfinished site refunds it in full). Drag to paint walls.
 - Builders walk to sites and build them over time; a site does nothing until it's finished. With no sites waiting they repair damaged buildings, then cut wood. Hold SPACE next to a site to build it yourself.
 - Jobs panel (right): set how many woodcutters, builders, masons, farmers, hunters, smiths, guards, archers and healers you want. New settlers fill the gaps. Hover a job to see what it does.
 - Hunters need a Hunting Lodge, archers an Archery Range, smiths a Forge (they boost all damage) and healers a Chapel.
@@ -17,8 +17,9 @@ Start with nothing, grow a camp into a castle, and defend it with the people who
 - J / G: auto jobs / auto build on or off. By default a steward sets jobs from what the colony needs (food, sites, raids, wounded, wood and stone) and places the buildings it is short of. Settlers are matched to jobs by personality. Pressing a job's +/- takes over jobs by hand.
 - T: trade. Crowns are the coin every community accepts: sell goods to neighbouring communities for crowns and buy what you lack. Caravans visit by day; a Market lets you trade any time. Prices move with supply and demand, and trading improves relations. With auto build on, the steward also sells surpluses and buys shortages.
 - K: tech tree. Four branches (Industry, Farming, Warfare, Civics) of four techs each. Research one at a time: you pay up front and it takes game time; later techs need earlier ones and a bigger settlement. Right-click the one in progress to cancel it for a full refund. The game pauses while the tree is open.
-- Click a placed building to open its card, then Y (or the card's button) upgrades it, up to level 3. Each kind gets its own bonus (huts house more, farms work faster, towers hit harder and further, walls get tougher, job buildings take more workers, and so on). Level 2 needs a Village, level 3 a Castle, and level 3 also costs gold.
+- Click a placed building to open its card, then Y (or the card's button) upgrades it, up to level 3. Each kind gets its own bonus (huts house more, farms work faster, towers hit harder and further, walls get tougher, job buildings take more workers, and so on). Level 2 needs a Township, level 3 a Town, and level 3 also costs gold.
 - Cozy level (heart in the top bar): comfort from huts, taverns, chapels, markets and the new Garden (V), Well (N) and Statue (M), times their level, against the population. Crowding, hunger and wrecked buildings lower it. From Bleak to Idyllic it changes work speed (x0.9 to x1.2), how fast settlers arrive, and settler mood. The steward builds gardens and wells when it's low.
+- Scouting: the map is now 4000x3000 with wide wilds past your border. Build a Scout Camp (L) and scouts range far out, spotting finds (abandoned caches, old ruins, wild orchards, wrecked carts, lost travellers, a hermit's hut) and bringing home the supplies or the people, who join you. You spot finds too, and take one by walking up to it. Scouts stay home at night; new finds turn up each dawn. Upgrading the camp adds a scout and lets scouts see further.
 - X: return to the hall if you get boxed in. A watchdog also frees settlers and raiders who are stuck.
 - U: upgrade the settlement (always your call). P: pause. H: help. R: restart after a win or loss.
 

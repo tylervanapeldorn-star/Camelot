@@ -19,10 +19,11 @@ PICK_RECT = pygame.Rect(8, S.TOP_BAR + 22, 290, 140)
 TECH_RECT = pygame.Rect(14, 44, 1022, 580)
 BRANCH_COL = [(150, 110, 60), (150, 160, 60), (170, 70, 60), (90, 110, 170)]
 JOB_LABEL = dict(woodcutter="Woodcutters", builder="Builders", mason="Masons", farmer="Farmers", guard="Guards",
-                 hunter="Hunters", smith="Smiths", archer="Archers", healer="Healers")
+                 hunter="Hunters", scout="Scouts", smith="Smiths", archer="Archers", healer="Healers")
 JOB_TIP = dict(woodcutter="Cut trees for wood", builder="Build sites, repair damage, else cut wood",
                mason="Quarry rocks for stone", farmer="Work farms (2 each), else pick berries",
                hunter="Hunt past the border for food. Needs a Hunting Lodge (2 each)",
+               scout="Explore the wilds and bring home supplies and lost people. Needs a Scout Camp (2 each)",
                smith="+15% damage to guards, archers, towers. Needs a Forge (2 each)",
                guard="Fight raiders up close", archer="Shoot raiders from range. Needs an Archery Range (3 each)",
                healer="Mend wounded settlers and you. Needs a Chapel (2 each)")
@@ -281,6 +282,13 @@ class Game:
             pygame.draw.polygon(scr, (230, 80, 70), [(px + math.cos(a) * 24, py + math.sin(a) * 24),
                                 (px + math.cos(a + 2.4) * 16, py + math.sin(a + 2.4) * 16),
                                 (px + math.cos(a - 2.4) * 16, py + math.sin(a - 2.4) * 16)])
+        for f in w.finds:
+            if not f.found or f.taken:
+                continue
+            sx, sy = self.to_screen(f.x, f.y)
+            if not (-40 < sx < VW + 40 and -40 < sy < VH + 40):
+                continue
+            self.draw_find(f, sx, sy)
         for n in w.nodes:
             sx, sy = self.to_screen(n.x, n.y)
             if not (-30 < sx < VW + 30 and -30 < sy < VH + 30):
@@ -344,6 +352,10 @@ class Game:
                     pygame.draw.polygon(scr, (120, 70, 60), [(r.left, r.top), (r.right, r.top), (sx, r.top - 18)])
                     pygame.draw.line(scr, (240, 210, 90), (sx, sy - 12), (sx, sy + 8), 3)
                     pygame.draw.line(scr, (240, 210, 90), (sx - 7, sy - 5), (sx + 7, sy - 5), 3)
+                elif b.kind == "scoutcamp":
+                    pygame.draw.polygon(scr, (200, 175, 120), [(sx - 14, r.bottom - 6), (sx + 14, r.bottom - 6), (sx, r.top + 4)])
+                    pygame.draw.line(scr, (90, 60, 30), (r.right - 8, r.bottom - 4), (r.right - 8, r.top - 10), 2)
+                    pygame.draw.polygon(scr, (60, 120, 200), [(r.right - 8, r.top - 10), (r.right + 6, r.top - 6), (r.right - 8, r.top - 2)])
                 elif b.kind == "garden":
                     for i, c in enumerate(((230, 90, 110), (240, 210, 80), (190, 120, 230), (250, 250, 240), (230, 90, 110))):
                         fx, fy = r.left + 6 + (i * 9) % (r.w - 10), r.top + 7 + (i * 13) % (r.h - 12)
@@ -377,6 +389,11 @@ class Game:
             pygame.draw.circle(scr, S.JOB_COLORS[s.job], (sx, sy), 5)
             if s.carry:
                 pygame.draw.circle(scr, RES_COL[s.carry_res or "wood"], (sx + 5, sy - 5), 2)
+            if s.loot:
+                pygame.draw.rect(scr, (170, 120, 60), (sx - 4, sy - 13, 8, 6))
+                for i in range(s.loot["people"]):
+                    pygame.draw.circle(scr, (20, 20, 20), (sx - 10 - i * 9, sy + 4), 5)
+                    pygame.draw.circle(scr, (235, 200, 150), (sx - 10 - i * 9, sy + 4), 4)
             if s.hp < s.max_hp:
                 self.bar(sx - 8, sy - 12, 16, s.hp / s.max_hp, (210, 70, 60))
         for e in w.enemies:
@@ -440,6 +457,35 @@ class Game:
             dark = pygame.Surface((VW, VH), pygame.SRCALPHA)
             dark.fill((10, 15, 50, 110))
             scr.blit(dark, (0, 0))
+
+    FIND_COL = dict(cache=(170, 120, 60), ruins=(150, 150, 160), orchard=(200, 70, 80), wreck=(140, 95, 55),
+                    survivors=(235, 200, 150), hermit=(120, 90, 60))
+
+    def draw_find(self, f, sx, sy):
+        scr = self.screen
+        pulse = 3 * math.sin(self.w.time * 3)
+        pygame.draw.circle(scr, (240, 210, 120), (sx, sy), int(22 + pulse), 1)
+        c = self.FIND_COL[f.kind]
+        if f.kind == "survivors":
+            for dx in (-7, 0, 7):
+                pygame.draw.circle(scr, (20, 20, 20), (sx + dx, sy), 5)
+                pygame.draw.circle(scr, c, (sx + dx, sy), 4)
+            pygame.draw.line(scr, (240, 160, 60), (sx + 12, sy + 4), (sx + 12, sy - 12), 2)   # torch
+        elif f.kind == "ruins":
+            for dx, h in ((-10, 16), (-2, 10), (7, 20)):
+                pygame.draw.rect(scr, c, (sx + dx, sy + 6 - h, 6, h))
+        elif f.kind == "orchard":
+            pygame.draw.circle(scr, (50, 110, 45), (sx, sy - 2), 11)
+            for dx, dy in ((-4, -4), (4, -1), (-1, 3)):
+                pygame.draw.circle(scr, c, (sx + dx, sy + dy), 2)
+        elif f.kind == "hermit":
+            pygame.draw.rect(scr, c, (sx - 9, sy - 4, 18, 12))
+            pygame.draw.polygon(scr, (90, 60, 40), [(sx - 12, sy - 4), (sx + 12, sy - 4), (sx, sy - 14)])
+        else:
+            pygame.draw.rect(scr, c, (sx - 10, sy - 7, 20, 14))
+            pygame.draw.rect(scr, (30, 25, 20), (sx - 10, sy - 7, 20, 14), 1)
+            pygame.draw.line(scr, (230, 200, 90), (sx - 10, sy - 1), (sx + 10, sy - 1), 2)
+        self.text(S.FINDS[f.kind]["name"].capitalize(), (sx, sy + 20), self.fs, (240, 220, 160), center=True)
 
     def bar(self, x, y, wd, frac, color):
         pygame.draw.rect(self.screen, (20, 20, 20), (x - 1, y - 1, wd + 2, 5))
@@ -525,7 +571,7 @@ class Game:
             else:
                 cs = " ".join(f"{v}{k[0]}" for k, v in cost.items())
                 self.text(cs, (rr.x + 6, rr.y + 20), self.fs, COL["good"] if afford else COL["bad"])
-            pygame.draw.rect(scr, spec["color"], (rr.right - 22, rr.y + 6, 14, 14))
+            pygame.draw.rect(scr, spec["color"], (rr.right - 16, rr.y + 22, 10, 10))
 
         # right panel
         pygame.draw.rect(scr, COL["ui"], (PANEL_X, S.TOP_BAR, S.SIDE_PANEL, S.SCREEN_H - S.TOP_BAR))
@@ -664,12 +710,13 @@ class Game:
                 "Survive nightly raids: looters, rebels, warbands and finally armies.", "",
                 "WASD / arrows  move your leader (auto-attacks nearby foes)",
                 "SPACE (hold)   gather from nearby trees, rocks, berries",
-                "1-9, 0, B, F, V, N, M, C  pick a building, click the map to place it, right-click to remove",
+                "1-9, 0, L, B, F, V, N, M, C  pick a building, click the map to place it, right-click to remove",
                 "Click a building, then Y to upgrade it (3 levels). Gardens, wells and statues make it cozier",
                 "Builders       construct sites and repair damage. Hold SPACE at a site to build it yourself",
                 "Walls          drag with the mouse to paint a line",
                 "Jobs panel     set how many of each job you want (hover a job to see what it does)",
-                "Hunters, smiths, archers and healers need a lodge, forge, archery range or chapel",
+                "Hunters, scouts, smiths, archers, healers need a lodge, scout camp, forge, range or chapel",
+                "Scouts roam the wilds and bring back supplies and lost people. Walk up to a find to take it yourself",
                 "Mouse wheel or +/-  zoom     TAB or the x1-x8 buttons  game speed",
                 "J / G  auto jobs / auto build     T  trade for crowns (caravan or Market)",
                 "K              tech tree: research better tools, farming, weapons and laws",

@@ -102,6 +102,8 @@ class Steward:
         food = math.ceil(pop * food_share)
         give("farmer", min(food, w.slots("farm") * w.count("farm")))
         give("hunter", food - q["farmer"])
+        if pop >= 6 and not self.raid_soon():
+            give("scout", 1 + (pop >= 18) + (pop >= 35))
         if food > q["farmer"] + q["hunter"]:
             give("farmer", food - q["farmer"] - q["hunter"])   # berry pickers
         # everyone else gathers, split between wood and stone by what's missing
@@ -126,6 +128,8 @@ class Steward:
             out.append(("farm", "food is short"))
         if w.pop >= 4 and n("lodge") < 1 + w.pop // 20:
             out.append(("lodge", "more food"))
+        if w.pop >= 7 and n("scoutcamp") < 1:
+            out.append(("scoutcamp", "explore the wilds"))
         if w.tier >= 1:
             if n("tower") < 2 + 2 * w.tier:
                 out.append(("tower", "defence"))

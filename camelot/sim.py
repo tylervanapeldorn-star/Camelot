@@ -66,6 +66,15 @@ class Node:
         return self.amount > 0
 
 
+class Find:
+    """Something worth fetching out in the wilds: supplies, or people who would join."""
+    def __init__(self, kind, x, y):
+        self.kind, self.x, self.y = kind, x, y
+        self.found = False       # spotted by a scout or the leader
+        self.claimed = None      # the scout on its way to it
+        self.taken = False
+
+
 class Settler:
     _next_id = 1
 
@@ -84,7 +93,9 @@ class Settler:
         self.timer = 0.0
         self.target = None
         self.retarget = 0.0
-        self.phase = None       # hunter trip stage: None | out | hunt | back
+        self.phase = None       # hunter/scout trip stage: None | out | hunt/search | back
+        self.loot = None        # what a scout is bringing home: dict(res=..., people=n, kind=...)
+        self.goal = None        # the find a scout is heading for
         self.working = False    # smith standing at the forge
         self.hidden = False
         self.cooldown = 0.0
@@ -231,10 +242,13 @@ class World:
         self.log = []              # (time, text, kind)
         self.effects = []          # dict(kind, ...) short-lived visuals
         self.state = "playing"     # playing | won | lost
-        self.stats = dict(kills=0, raids=0, settlers=0, lost=0)
+        self.stats = dict(kills=0, raids=0, settlers=0, lost=0, finds=0)
+        self.finds = []
         self.name_pool = list(S.SETTLER_NAMES)
         self.rng.shuffle(self.name_pool)
         self._gen_nodes()
+        for _ in range(S.FINDS_START):
+            self.add_find()
         self.cozy = None
         self.cozy_t = 0.0
         self.update_cozy()
@@ -258,6 +272,28 @@ class World:
         scatter("rock", 8, 200, 450)
         scatter("rock", 26, 400, 950)
         scatter("berry", 14, 350, 900)
+        # the wider wilds
+        scatter("tree", 150, 900, 2400)
+        scatter("rock", 40, 900, 2400)
+        scatter("berry", 24, 900, 2400)
+
+    def add_find(self):
+        """Scatter one new find out in the wilds, away from the hall and other finds."""
+        if sum(1 for f in self.finds if not f.taken) >= S.FINDS_MAX:
+            return None
+        kinds = list(S.FINDS)
+        weights = [S.FINDS[k]["weight"] for k in kinds]
+        kind = self.rng.choices(kinds, weights)[0]
+        for _ in range(60):
+            x, y = self.rng.uniform(80, S.WORLD_W - 80), self.rng.uniform(80, S.WORLD_H - 80)
+            if dist(x, y, self.hall.x, self.hall.y) < max(S.FIND_MIN_DIST, self.radius + 200):
+                continue
+            if any(dist(x, y, f.x, f.y) < 220 for f in self.finds if not f.taken):
+                continue
+            f = Find(kind, x, y)
+            self.finds.append(f)
+            return f
+        return None
 
     # ------------------------------------------------------------ helpers
     def say(self, text, kind="info"):
@@ -653,7 +689,7 @@ class World:
             fit += 2.0 * t["bravery"] + 0.5 * t["loyalty"]
         elif job in ("builder", "mason", "woodcutter", "smith"):
             fit += 1.5 * t["diligence"]
-        elif job in ("hunter",):
+        elif job in ("hunter", "scout"):
             fit += t["curiosity"] + 0.5 * t["bravery"]
         elif job == "healer":
             fit += t["sociability"] + (1.0 - t["temper"])
@@ -671,6 +707,9 @@ class World:
             while len(by[j]) > want:
                 s = by[j].pop()
                 self.free_settler(s)
+                if s.loot is not None:      # a scout taken off the job hands in what they carry
+                    self.bring_home(s.loot, s.x, s.y, f"Scout {s.name}")
+                    s.loot = None
                 s.job = "idle"
         idle = [s for s in self.settlers if s.job == "idle"]
         for j in S.JOBS:
@@ -692,6 +731,9 @@ class World:
         s.carry = 0
         s.phase = None
         s.working = False
+        if s.goal is not None and s.goal.claimed is s:
+            s.goal.claimed = None
+        s.goal = None
 
     def move(self, e, tx, ty, speed, dt):
         d = dist(e.x, e.y, tx, ty)
@@ -730,6 +772,8 @@ class World:
             self.update_farmer(s, dt)
         elif s.job == "hunter":
             self.update_hunter(s, dt)
+        elif s.job == "scout":
+            self.update_scout(s, dt)
         elif s.job == "smith":
             self.update_smith(s, dt)
         elif s.job == "archer":
@@ -840,6 +884,104 @@ class World:
                 self.res["food"] += s.carry
                 self.fx("text", x=s.x, y=s.y - 14, text=f"+{s.carry} food", color=(230, 200, 80), ttl=0.8)
                 s.carry = 0
+                s.phase = None
+
+    # ------------------------------------------------------------ scouting
+    def scout_sight(self, s=None):
+        camp = self.workplace(s, "scoutcamp") if s is not None else None
+        return S.SCOUT_SIGHT * (1 + 0.25 * ((camp.level if camp else 1) - 1))
+
+    def spot_finds(self, x, y, sight, who):
+        for f in self.finds:
+            if not f.found and not f.taken and dist(x, y, f.x, f.y) < sight:
+                f.found = True
+                self.say(f"{who} spotted {S.FINDS[f.kind]['name']} to the {self.compass(math.atan2(f.y - self.hall.y, f.x - self.hall.x))}.", "good")
+
+    def roll_loot(self, f):
+        spec = S.FINDS[f.kind]
+        res = {k: self.rng.randint(lo, hi) for k, (lo, hi) in spec["supplies"].items()}
+        lo, hi = spec["people"]
+        return dict(res=res, people=self.rng.randint(lo, hi) if hi else 0, kind=f.kind)
+
+    def loot_text(self, loot):
+        parts = [f"{v} {k}" for k, v in loot["res"].items()]
+        if loot["people"]:
+            parts.append(f"{loot['people']} {'person' if loot['people'] == 1 else 'people'}")
+        return ", ".join(parts) or "nothing"
+
+    def bring_home(self, loot, x, y, who):
+        for k, v in loot["res"].items():
+            self.res[k] += v
+        names = []
+        for _ in range(loot["people"]):
+            p = self.add_settler(x + self.rng.uniform(-12, 12), y + self.rng.uniform(-12, 12))
+            names.append(p.name)
+        self.stats["finds"] += 1
+        msg = f"{who} brought home {self.loot_text(loot)}"
+        if names:
+            msg += f". {', '.join(names)} {'joins' if len(names) == 1 else 'join'} you"
+        self.say(msg + ".", "good")
+        self.fx("text", x=x, y=y - 16, text=self.loot_text(loot), color=(240, 210, 120), ttl=1.4)
+
+    def update_scout(self, s, dt):
+        camp = self.workplace(s, "scoutcamp")
+        if camp is None:
+            self.update_idle(s, dt)
+            return
+        if s.max_hp != S.SCOUT_HP:
+            s.hp = S.SCOUT_HP * s.hp / s.max_hp
+            s.max_hp = S.SCOUT_HP
+        home = self.work_spot(camp, s)
+        speed = S.SCOUT_SPEED
+        if s.loot is not None and s.phase != "back":
+            s.phase = "back"
+        if s.phase is None:
+            if self.phase == "night":
+                self.move(s, *home, S.SETTLER_SPEED * 0.5, dt)    # no scouting in the dark
+                return
+            known = [f for f in self.finds if f.found and not f.taken and f.claimed is None]
+            if known:
+                f = min(known, key=lambda f: dist(s.x, s.y, f.x, f.y))
+                f.claimed, s.goal = s, f
+                s.wander = (f.x, f.y)
+            else:
+                a = self.rng.random() * math.tau
+                r = self.radius + self.rng.uniform(*S.SCOUT_RANGE)
+                s.wander = (max(60, min(S.WORLD_W - 60, self.hall.x + math.cos(a) * r)),
+                            max(60, min(S.WORLD_H - 60, self.hall.y + math.sin(a) * r)))
+            s.phase, s.timer = "out", 0
+        if s.phase == "out":
+            self.spot_finds(s.x, s.y, self.scout_sight(s), f"Scout {s.name}")
+            g = s.goal
+            if g is not None and (g.taken or g.claimed is not s):
+                s.goal, s.phase = None, None
+                return
+            if g is None:
+                # exploring: switch to a find as soon as one is spotted
+                near = [f for f in self.finds if f.found and not f.taken and f.claimed is None]
+                if near:
+                    f = min(near, key=lambda f: dist(s.x, s.y, f.x, f.y))
+                    f.claimed, s.goal = s, f
+                    s.wander = (f.x, f.y)
+            if self.move(s, *s.wander, speed, dt):
+                if s.goal is not None:
+                    s.phase, s.timer = "search", 0
+                else:
+                    s.phase = "back" if self.phase == "night" or self.rng.random() < 0.5 else None
+        elif s.phase == "search":
+            s.timer += dt
+            if s.timer >= S.SCOUT_SEARCH / self.work_mult:
+                f = s.goal
+                f.taken = True
+                s.goal = None
+                s.loot = self.roll_loot(f)
+                s.phase = "back"
+                self.say(f"Scout {s.name} found {S.FINDS[f.kind]['name']}: {self.loot_text(s.loot)}. Heading home.", "info")
+        elif s.phase == "back":
+            if self.move(s, *home, speed * (0.8 if s.loot and s.loot["people"] else 1.0), dt):
+                if s.loot is not None:
+                    self.bring_home(s.loot, s.x, s.y, f"Scout {s.name}")
+                    s.loot = None
                 s.phase = None
 
     def update_smith(self, s, dt):
@@ -1102,6 +1244,13 @@ class World:
                 L.y = ny
             L.x = max(10, min(S.WORLD_W - 10, L.x))
             L.y = max(10, min(S.WORLD_H - 10, L.y))
+        self.spot_finds(L.x, L.y, S.LEADER_SIGHT, "You")
+        for f in self.finds:
+            if not f.taken and dist(L.x, L.y, f.x, f.y) < 34:
+                f.taken = True
+                if f.claimed is not None:
+                    f.claimed.goal, f.claimed.phase = None, None
+                self.bring_home(self.roll_loot(f), L.x, L.y, "You")
         foe = self.nearest_enemy(L.x, L.y, 52)
         if foe and L.cooldown <= 0:
             L.cooldown = S.LEADER_COOLDOWN
@@ -1179,7 +1328,7 @@ class World:
         # edge of the map along the angle from the hall
         cx, cy = self.hall.x, self.hall.y
         r = 0
-        while r < 1500:
+        while r < S.RAID_SPAWN_DIST:
             x, y = cx + math.cos(a) * r, cy + math.sin(a) * r
             if not (30 < x < S.WORLD_W - 30 and 30 < y < S.WORLD_H - 30):
                 break
@@ -1208,6 +1357,9 @@ class World:
         self.day += 1
         self.phase, self.phase_t = "day", 0.0
         self.trade.dawn()
+        self.finds = [f for f in self.finds if not f.taken]
+        for _ in range(S.FINDS_PER_DAWN):
+            self.add_find()
         eaten = self.upkeep
         gold = S.TAX_PER_SETTLER * self.pop + self.levels("market", lambda x: int(self.pop * (1 + 0.5 * x)))
         if self.has("coinage"):

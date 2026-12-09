@@ -12,7 +12,9 @@ VIEW_W, VIEW_H = PANEL_X, S.SCREEN_H - S.TOP_BAR - S.BOTTOM_BAR
 
 COL = dict(grass=(74, 110, 62), grass2=(68, 103, 57), ui=(30, 28, 34), ui2=(46, 42, 52), text=(235, 230, 215),
            dim=(160, 155, 145), good=(120, 210, 120), bad=(230, 100, 90), gold=(240, 205, 80))
-RES_COL = dict(wood=(170, 120, 70), stone=(170, 170, 185), food=(220, 190, 80), gold=(240, 205, 80))
+RES_COL = dict(wood=(170, 120, 70), stone=(170, 170, 185), food=(220, 190, 80), gold=(240, 205, 80),
+               crowns=(200, 215, 235))
+TRADE_RECT = pygame.Rect(170, 150, 560, 330)
 JOB_LABEL = dict(woodcutter="Woodcutters", builder="Builders", mason="Masons", farmer="Farmers", guard="Guards",
                  hunter="Hunters", smith="Smiths", archer="Archers", healer="Healers")
 JOB_TIP = dict(woodcutter="Cut trees for wood", builder="Build sites, repair damage, else cut wood",
@@ -48,6 +50,8 @@ class Game:
         self.ws = None           # off-screen surface the world is drawn on, scaled for zoom
         self.paused = False
         self.help = True
+        self.trading = False     # trade window open
+        self.trade_i = 0         # which neighbour the window shows
         self.msg = ("", 0)
         self.painting = False
         self.buttons = []        # (rect, callback, tooltip)
@@ -108,6 +112,15 @@ class Game:
         if ev.type == pygame.KEYDOWN:
             if ev.key == pygame.K_ESCAPE:
                 self.sel = None
+                self.trading = False
+            elif ev.key == pygame.K_t:
+                if w.trade.partners():
+                    self.trading = not self.trading
+                else:
+                    self.trading = False
+                    self.flash("No one to trade with: wait for a caravan or build a Market")
+            elif ev.key == pygame.K_x:
+                self.flash(w.leader_home() or "You return to the hall")
             elif ev.key == pygame.K_p:
                 self.paused = not self.paused
             elif ev.key == pygame.K_TAB:
@@ -141,6 +154,8 @@ class Game:
                     if rect.collidepoint(mx, my):
                         cb()
                         return
+                if self.trading and TRADE_RECT.collidepoint(mx, my):
+                    return
                 if self.sel and self.in_view(mx, my):
                     self.try_place(mx, my)
                     self.painting = bool(S.BUILDINGS[self.sel].get("wall"))
@@ -342,6 +357,15 @@ class Game:
             elif k == "text":
                 sx, sy = self.to_screen(f["x"], f["y"] - f["t"] * 30)
                 self.text(f["text"], (sx, sy), self.fs, f["color"], center=True)
+        cv = w.trade.caravan
+        if cv:
+            sx, sy = self.to_screen(cv.x, cv.y)
+            pygame.draw.rect(scr, (120, 85, 50), (sx - 14, sy - 9, 28, 14))
+            pygame.draw.rect(scr, (230, 220, 190), (sx - 12, sy - 17, 24, 9))
+            for wx_ in (sx - 9, sx + 9):
+                pygame.draw.circle(scr, (40, 30, 20), (wx_, sy + 6), 4)
+            if cv.state == "trading":
+                self.text(cv.community.name, (sx, sy - 26), self.fs, (230, 230, 240), center=True)
         # placement ghost
         if self.sel:
             mx, my = self.mouse_pos()
@@ -503,6 +527,14 @@ class Game:
                 else:
                     self.text("Tonight: quiet", (PANEL_X + 12, y), self.fs, COL["dim"])
             y += 22
+        partners = w.trade.partners()
+        if partners:
+            who = "Market" if w.trade.has_market else partners[0].name + " caravan"
+            self.button((PANEL_X + 10, y, 212, 22), f"[T] Trade ({who})", lambda: setattr(self, "trading", not self.trading),
+                        True, "Buy and sell goods for crowns", selected=self.trading, font=self.fs)
+            y += 26
+        elif self.trading:
+            self.trading = False
         self.text(f"New settler in ~{max(0, int(w.arrival_t))}s" if w.pop < w.housing else "No housing! Build huts",
                   (PANEL_X + 12, y), self.fs, COL["dim"] if w.pop < w.housing else COL["bad"])
         y += 22
@@ -530,6 +562,8 @@ class Game:
         self.bar(42, S.TOP_BAR + 9, 120, hp, (210, 70, 60) if hp < 0.4 else (90, 190, 90))
         if self.msg[1] > 0:
             self.text(self.msg[0], (PANEL_X // 2, S.TOP_BAR + 40), self.fb, COL["gold"], center=True)
+        if self.trading:
+            self.draw_trade()
         if self.tooltip:
             mx, my = self.mouse_pos()
             img = self.fs.render(self.tooltip, True, COL["text"])
@@ -551,7 +585,8 @@ class Game:
                 "Hunters, smiths, archers and healers need a lodge, forge, archery range or chapel",
                 "Mouse wheel or +/-  zoom     TAB or the x1-x8 buttons  game speed",
                 "J / G          auto jobs / auto build on or off (the steward runs the colony by need)",
-                "U              upgrade the settlement   P pause   H help", "",
+                "T              trade goods for crowns, the coin every community takes (caravan or Market)",
+                "X              return to the hall if you get boxed in   U upgrade   P pause   H help", "",
                 "Settlers need housing (huts) and eat 2 food each dawn. Starved settlers leave.",
                 "Reach Castle and survive until dawn to win.  Lose the hall and it's over.", "",
                 "Press any key to begin"])
@@ -562,6 +597,48 @@ class Game:
                 f"Days survived: {w.day}   Raids: {w.stats['raids']}",
                 f"Foes defeated: {w.stats['kills']}   Settlers joined: {w.stats['settlers']}",
                 "", "Press R to start again"])
+
+    def draw_trade(self):
+        w, scr = self.w, self.screen
+        partners = w.trade.partners()
+        if not partners:
+            return
+        self.trade_i %= len(partners)
+        c = partners[self.trade_i]
+        r = TRADE_RECT
+        pygame.draw.rect(scr, (24, 22, 28), r, border_radius=6)
+        pygame.draw.rect(scr, (120, 110, 90), r, 2, border_radius=6)
+        self.text(f"Trade with {c.name}", (r.x + 16, r.y + 12), self.fb, COL["gold"])
+        self.text(f"{c.size} people   relations {c.relation}/100   you have {w.res['crowns']} crowns",
+                  (r.x + 18, r.y + 44), self.fs, COL["dim"])
+        if len(partners) > 1:
+            self.button((r.right - 132, r.y + 12, 36, 26), "<", lambda: setattr(self, "trade_i", self.trade_i - 1), True,
+                        "Previous neighbour", font=self.f)
+            self.button((r.right - 92, r.y + 12, 36, 26), ">", lambda: setattr(self, "trade_i", self.trade_i + 1), True,
+                        "Next neighbour", font=self.f)
+        y = r.y + 72
+        self.text("Good", (r.x + 18, y), self.fs, COL["dim"])
+        self.text("You have", (r.x + 120, y), self.fs, COL["dim"])
+        self.text(f"Sell {S.TRADE_LOT}", (r.x + 230, y), self.fs, COL["dim"])
+        self.text(f"Buy {S.TRADE_LOT}", (r.x + 390, y), self.fs, COL["dim"])
+        y += 22
+        for g in S.TRADE_GOODS:
+            pygame.draw.circle(scr, RES_COL[g], (r.x + 24, y + 13), 6)
+            self.text(g.capitalize(), (r.x + 36, y + 5), self.f)
+            self.text(str(w.res[g]), (r.x + 120, y + 5), self.f)
+            sp, bp = c.lot_sell(g), c.lot_buy(g)
+            self.button((r.x + 220, y, 140, 26), f"+{sp} crowns", lambda g=g: self.flash(w.trade.sell(c, g) or ""),
+                        w.res[g] >= 1, f"Sell up to {S.TRADE_LOT} {g}", font=self.fs)
+            self.button((r.x + 380, y, 140, 26), f"-{bp} crowns", lambda g=g: self.flash(w.trade.buy(c, g) or ""),
+                        w.res["crowns"] >= bp, f"Buy {S.TRADE_LOT} {g}", font=self.fs)
+            y += 34
+        how = "Your Market trades with every neighbour." if w.trade.has_market else \
+            f"The caravan leaves in {max(0, int(w.trade.caravan.stay))}s. A Market lets you trade any time."
+        self.text(how, (r.x + 18, r.bottom - 44), self.fs, COL["dim"])
+        self.text("Prices fall as you flood a market and recover each dawn. Trade improves relations.",
+                  (r.x + 18, r.bottom - 26), self.fs, COL["dim"])
+        self.button((r.right - 46, r.y + 12, 30, 26), "x", lambda: setattr(self, "trading", False), True, "Close (T)",
+                    font=self.f)
 
     def draw_overlay(self, lines):
         ov = pygame.Surface((S.SCREEN_W, S.SCREEN_H), pygame.SRCALPHA)

@@ -4,7 +4,8 @@ Two switches, both on by default:
 - auto_jobs: every few seconds, work out how many of each job the colony needs (food running low,
   sites waiting for builders, a raid coming, wounded to heal, stone for the next upgrade) and set the
   job quotas to match. Settlers are matched to jobs by personality (see World.job_fit).
-- auto_build: place the next building the colony needs (housing, food, defence, then growth)
+- auto_build: place the next building the colony needs (housing, food, defence, then growth),
+  and trade with caravans or through the Market: sell surpluses for crowns, buy shortages
   when it can afford it. It only builds what the colony is short of, so resources still pile up
   for the settlement upgrade, which stays the player's call.
 
@@ -34,6 +35,7 @@ class Steward:
         if self.auto_build and self.build_t <= 0:
             self.build_t = S.STEWARD_BUILD_EVERY
             self.plan_build()
+            self.plan_trade()
 
     # ------------------------------------------------------------ needs
     def raid_soon(self):
@@ -159,6 +161,34 @@ class Steward:
                 self.reason = f"{spec['name']}: {why}"
                 w.say(f"Your steward orders a {spec['name'].lower()} ({why}).", "info")
                 return
+
+    def keep(self):
+        """How much of each good to hold on to before selling the rest."""
+        w = self.w
+        need = dict(wood=150, stone=80, food=S.FOOD_PER_SETTLER * max(1, w.pop) * 4, gold=20)
+        for k, v in (w.upgrade_cost() or {}).items():
+            if k in need:
+                need[k] += v
+        return need
+
+    def plan_trade(self):
+        """Sell one lot of the biggest surplus, or buy one lot of the worst shortage, at the best price."""
+        w = self.w
+        partners = w.trade.partners()
+        if not partners:
+            return
+        keep = self.keep()
+        surplus = [(w.res[g] - keep[g], g) for g in S.TRADE_GOODS if w.res[g] - keep[g] >= S.TRADE_LOT]
+        short = [(keep[g] - w.res[g], g) for g in S.TRADE_GOODS if keep[g] - w.res[g] > 0]
+        if short:
+            _, g = max(short)
+            c = min(partners, key=lambda c: c.buy_price(g))
+            if w.res["crowns"] >= c.lot_buy(g) and w.trade.buy(c, g) is None:
+                return
+        if surplus:
+            _, g = max(surplus)
+            c = max(partners, key=lambda c: c.sell_price(g))
+            w.trade.sell(c, g)
 
     def find_spot(self, kind):
         """A free spot inside the border: towers out near the edge, everything else close in."""

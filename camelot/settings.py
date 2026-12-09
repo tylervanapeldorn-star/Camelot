@@ -11,8 +11,8 @@ SIDE_PANEL = 230
 DAY_LEN = 110.0      # seconds of daylight
 NIGHT_LEN = 40.0    # minimum seconds of night (raids must also be cleared)
 
-RESOURCES = ("wood", "stone", "food", "gold")
-START_RESOURCES = dict(wood=0, stone=0, food=10, gold=0)
+RESOURCES = ("wood", "stone", "food", "gold", "crowns")   # crowns: the coin every community accepts (trade)
+START_RESOURCES = dict(wood=0, stone=0, food=10, gold=0, crowns=0)
 
 # ---- Settlement tiers -------------------------------------------------------
 TIERS = [
@@ -157,3 +157,24 @@ STEWARD_BUILD_EVERY = 5.0  # seconds between building reviews
 STEWARD_MAX_SITES = 2      # don't start a new building while this many sites wait
 DEFENSE_SHARE = 0.25       # share of settlers kept as guards/archers by day...
 DEFENSE_SHARE_RAID = 0.45  # ...and when a raid is coming or under way
+
+# ---- Stuck failsafe (World.watchdog) ----
+STUCK_CHECK = 3.0          # seconds between checks
+STUCK_WALK = 200           # walked at least this far since the last check (most of the time)...
+STUCK_NET = 12             # ...but ended up less than this from where it started = stuck
+LEADER_HOME_COOLDOWN = 20  # seconds between uses of "return to the hall" (X)
+
+# ---- Trade with neighbouring communities (camelot/trade.py) ----
+# Crowns are the shared currency of the realm: every community takes them. Sell goods for crowns,
+# buy goods with crowns. Caravans visit by day; a finished Market lets you trade any time.
+TRADE_GOODS = ("wood", "stone", "food", "gold")
+BASE_PRICE = dict(wood=1.0, stone=1.6, food=1.2, gold=5.0)   # crowns per unit, before demand
+BUY_MARKUP = 1.3           # buying costs this much more than selling earns
+TRADE_LOT = 10             # units per trade
+SATURATION = 0.05          # each lot sold lowers that town's demand by this share (buying raises it)
+DEMAND_RECOVERY = 0.5      # each dawn, demand moves this share of the way back to normal
+NEIGHBOUR_COUNT = 3
+NEIGHBOUR_NAMES = ("Ashford", "Brackenmoor", "Cairnwick", "Dunmere", "Elmstead", "Fernhollow",
+                   "Greywater", "Harrowgate", "Ivybridge", "Kestrel Hill")
+CARAVAN_STAY = 50          # seconds a caravan waits at your hall
+CARAVAN_CHANCE = 0.7       # chance a caravan comes on a given day (from day 2)

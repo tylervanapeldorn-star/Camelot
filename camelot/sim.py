@@ -5,6 +5,7 @@ import random
 from . import settings as S
 from .social import Society
 from .steward import Steward
+from .trade import Trade
 
 
 def dist(ax, ay, bx, by):
@@ -188,6 +189,7 @@ class Enemy:
         self.cooldown = random.random()
         self.target = None
         self.retarget = 0.0
+        self.walked = 0.0       # distance moved since the last stuck check
 
     @property
     def alive(self):
@@ -203,6 +205,8 @@ class World:
         self.buildings = [self.hall]
         self.settlers, self.enemies, self.nodes = [], [], []
         self.leader = Leader(cx, cy + 90)
+        self.watch_t = S.STUCK_CHECK
+        self.home_t = 0.0             # cooldown for leader_home()
         self.res = dict(S.START_RESOURCES)
         self.tier = 0
         self.quota = {j: 0 for j in S.JOBS}
@@ -210,6 +214,7 @@ class World:
         self.builders = Builder(self)
         self.society = Society(self)
         self.steward = Steward(self)
+        self.trade = Trade(self)
         self.time = 0.0
         self.phase = "day"
         self.phase_t = 0.0
@@ -348,6 +353,12 @@ class World:
         for n in self.nodes:
             if n.alive and rect_circle_dist(rect, n.x, n.y) < n.radius:
                 return "Blocked by resource"
+        L = self.leader
+        if L.alive and rect_circle_dist(rect, L.x, L.y) < 12:
+            return "You're standing there"
+        for e in self.enemies:
+            if rect_circle_dist(rect, e.x, e.y) < e.radius + 2:
+                return "Someone is in the way"
         return None
 
     def snap(self, kind, x, y):
@@ -519,6 +530,7 @@ class World:
         step = min(d, speed * dt)
         e.x += (tx - e.x) / d * step
         e.y += (ty - e.y) / d * step
+        e.walked = getattr(e, "walked", 0.0) + step
         return step >= d - 0.01
 
     def update_settler(self, s, dt):
@@ -778,15 +790,84 @@ class World:
         blocker = self.blocking(nx, ny, e.radius)
         if blocker is None:
             e.x, e.y = nx, ny
+            e.walked += step
             return
         # slide along walls if possible, otherwise chew through the blocker
         for ax, ay in ((e.x + dx / L * step, e.y), (e.x, e.y + dy / L * step)):
             if self.blocking(ax, ay, e.radius) is None:
                 e.x, e.y = ax, ay
+                e.walked += step
                 return
         if blocker is not t and e.cooldown <= 0:
             e.cooldown = spec["cooldown"]
             self.damage_friendly(blocker, e.damage)
+
+    # ------------------------------------------------------------ stuck failsafe
+    def free_spot(self, x, y, radius, pull=None):
+        """Nearest point to (x, y) where something of this radius isn't inside a building.
+        With pull=(px, py), prefer spots on the side facing that point."""
+        if self.blocking(x, y, radius + 2) is None:
+            return x, y
+        best, bd = None, 1e9
+        for r in range(8, 260, 8):
+            for i in range(16):
+                a = i * math.tau / 16
+                px, py = x + math.cos(a) * r, y + math.sin(a) * r
+                if not (10 < px < S.WORLD_W - 10 and 10 < py < S.WORLD_H - 10):
+                    continue
+                if self.blocking(px, py, radius + 2) is None:
+                    d = r + (0.3 * dist(px, py, *pull) if pull else 0)
+                    if d < bd:
+                        best, bd = (px, py), d
+            if best:
+                return best
+        return self.hall.x, self.hall.y + self.hall.h / 2 + 20
+
+    def unstick(self, e):
+        """Move something out of a jam and make it rethink what it was doing."""
+        radius = getattr(e, "radius", 9)
+        pull = (self.hall.x, self.hall.y) if not isinstance(e, Enemy) else None
+        e.x, e.y = self.free_spot(e.x, e.y, radius, pull)
+        e.walked = 0.0
+        if isinstance(e, Settler):
+            self.free_settler(e)        # drop the job target; the job itself stays
+        elif isinstance(e, Enemy):
+            e.retarget = 0
+            # stop circling: go for the nearest building instead
+            bs = [b for b in self.buildings if b is not self.hall]
+            if bs:
+                e.target = min(bs, key=lambda b: rect_circle_dist(b.rect, e.x, e.y))
+                e.retarget = 4.0
+        self.stats["unstuck"] = self.stats.get("unstuck", 0) + 1
+
+    def watchdog(self, dt):
+        """Every few seconds, free anyone who has been walking without getting anywhere."""
+        self.home_t = max(0.0, self.home_t - dt)
+        self.watch_t -= dt
+        if self.watch_t > 0:
+            return
+        self.watch_t = S.STUCK_CHECK
+        for e in self.settlers + self.enemies:
+            if getattr(e, "hidden", False):
+                continue
+            anchor = getattr(e, "anchor", None)
+            walked = getattr(e, "walked", 0.0)
+            if anchor is not None and walked > S.STUCK_WALK and dist(e.x, e.y, *anchor) < S.STUCK_NET:
+                self.unstick(e)
+            e.anchor = (e.x, e.y)
+            e.walked = 0.0
+
+    def leader_home(self):
+        """Player failsafe: walk-free return to the hall if you've boxed yourself in."""
+        L = self.leader
+        if not L.alive:
+            return "You are being carried home"
+        if self.home_t > 0:
+            return f"Wait {int(self.home_t) + 1}s"
+        self.home_t = S.LEADER_HOME_COOLDOWN
+        L.x, L.y = self.free_spot(self.hall.x, self.hall.y + self.hall.h / 2 + 24, 9)
+        self.fx("puff", x=L.x, y=L.y)
+        return None
 
     def blocking(self, x, y, radius):
         for b in self.buildings:
@@ -836,7 +917,9 @@ class World:
         if n:
             L.facing = math.atan2(dy, dx)
             nx, ny = L.x + dx / n * S.LEADER_SPEED * dt, L.y + dy / n * S.LEADER_SPEED * dt
-            if self.blocking(nx, ny, 9) is None:
+            if self.blocking(L.x, L.y, 9) is not None:
+                self.unstick(L)            # something got built on top of us
+            elif self.blocking(nx, ny, 9) is None:
                 L.x, L.y = nx, ny
             elif self.blocking(nx, L.y, 9) is None:
                 L.x = nx
@@ -949,6 +1032,7 @@ class World:
     def dawn(self):
         self.day += 1
         self.phase, self.phase_t = "day", 0.0
+        self.trade.dawn()
         eaten = S.FOOD_PER_SETTLER * self.pop
         gold = S.TAX_PER_SETTLER * self.pop + self.pop * self.count("market")
         self.res["gold"] += gold
@@ -1017,6 +1101,8 @@ class World:
             self.update_enemy(e, dt)
         self.update_towers(dt)
         self.society.update(dt)
+        self.watchdog(dt)
+        self.trade.update(dt)
         self.steward.update(dt)
         # regrow berries
         for n in self.nodes:

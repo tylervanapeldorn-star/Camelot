@@ -15,6 +15,8 @@ Start with nothing, grow a camp into a castle, and defend it with the people who
 - Hunters need a Hunting Lodge, archers an Archery Range, smiths a Forge (they boost all damage) and healers a Chapel.
 - Mouse wheel or +/-: zoom. TAB or the x1/x2/x4/x8 buttons: game speed.
 - J / G: auto jobs / auto build on or off. By default a steward sets jobs from what the colony needs (food, sites, raids, wounded, wood and stone) and places the buildings it is short of. Settlers are matched to jobs by personality. Pressing a job's +/- takes over jobs by hand.
+- T: trade. Crowns are the coin every community accepts: sell goods to neighbouring communities for crowns and buy what you lack. Caravans visit by day; a Market lets you trade any time. Prices move with supply and demand, and trading improves relations. With auto build on, the steward also sells surpluses and buys shortages.
+- X: return to the hall if you get boxed in. A watchdog also frees settlers and raiders who are stuck.
 - U: upgrade the settlement (always your call). P: pause. H: help. R: restart after a win or loss.
 
 ## Loop
@@ -26,5 +28,6 @@ Gather -> build huts so settlers arrive (and feed them) -> upgrade Camp > Townsh
 - camelot/sim.py: game simulation, no graphics
 - camelot/social.py: settler personalities, moods and relationships (background; only famine departures use it so far)
 - main.py: pygame rendering and input
+- camelot/trade.py: neighbouring communities, crowns, caravans and prices
 - camelot/steward.py: automatic jobs and building from the colony's needs
 - selftest.py: headless run for balance checks (steward plays; --manual uses the scripted bot); smoke_ui.py: render check

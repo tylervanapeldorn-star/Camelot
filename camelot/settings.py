@@ -220,6 +220,16 @@ MEMORY_LEN = 8             # remembered events per settler
 # ---- Steward: automatic jobs and building from the colony's needs (camelot/steward.py) ----
 STEWARD_JOBS_EVERY = 4.0   # seconds between job reviews
 STEWARD_BUILD_EVERY = 5.0  # seconds between building reviews
+# Town plan (Steward.plan_lots): two main streets cross at the hall. Homes (and gardens, wells) stand in
+# tidy rows along the east-west street, the craft quarter lines the street north, fields the street south,
+# a square of civic buildings sits just north and south of the hall, and towers ring the border evenly.
+PLAN_ZONE = dict(hut="homes", garden="homes", well="homes", farm="fields", storehouse="crafts", lodge="crafts",
+                 scoutcamp="crafts", forge="crafts", range="crafts", barracks="crafts", tavern="square",
+                 market="square", chapel="square", statue="square", tower="ring")
+STREET_HALF = 22           # half the width of the main streets
+PLAN_HALL = (90, 75)       # room kept around the hall (its biggest size, half width and height)
+HOME_ROWS = (48, 92, 172, 216, 296, 340)   # house rows either side of the street: pairs back to back, lanes between
+HOME_STEP = 54             # spacing of houses along a row
 STEWARD_MAX_SITES = 2      # don't start a new building while this many sites wait
 DEFENSE_SHARE = 0.25       # share of settlers kept as guards/archers by day...
 DEFENSE_SHARE_RAID = 0.45  # ...and when a raid is coming or under way

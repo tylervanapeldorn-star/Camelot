@@ -202,9 +202,60 @@ class Steward:
             c = max(partners, key=lambda c: c.sell_price(g))
             w.trade.sell(c, g)
 
-    def find_spot(self, kind):
-        """A free spot inside the border: towers out near the edge, everything else close in."""
+    def plan_lots(self, kind):
+        """The planned spots for a kind of building, best first (see PLAN_ZONE in settings)."""
         w = self.w
+        hx, hy = w.hall.x, w.hall.y
+        HX, HY = S.PLAN_HALL
+        st = S.STREET_HALF
+        zone = S.PLAN_ZONE.get(kind)
+        lots = []                                   # (priority, x, y)
+        sw, sh = S.BUILDINGS[kind]["size"]
+        x0 = HX + st + 8 + 23                       # first house column
+        if zone == "homes":
+            for i in range(14):
+                for ri, dy in enumerate(S.HOME_ROWS):
+                    if i == 0 and dy < 120:
+                        continue                    # kept for the square
+                    for k, (sx, sy) in enumerate(((1, -1), (-1, 1), (-1, -1), (1, 1))):
+                        lots.append((i + 2.2 * ri + 0.01 * k, hx + sx * (x0 + i * S.HOME_STEP), hy + sy * dy))
+        if zone == "square":
+            near = st + sh / 2 + 6
+            for k, (sx, sy) in enumerate(((1, -1), (-1, 1), (-1, -1), (1, 1))):
+                lots.append((k, hx + sx * x0, hy + sy * near))
+                lots.append((4 + k, hx + sx * x0, hy + sy * (near + sh + 6)))
+        if zone in ("crafts", "square"):
+            for k in range(10):
+                for sx in (1, -1):
+                    lots.append((10 + k, hx + sx * (st + 46), hy - (HY + 40 + 70 * k)))
+        if zone == "fields":
+            for k in range(10):
+                for sx in (1, -1):
+                    lots.append((k, hx + sx * (st + 48), hy + (HY + 38 + 66 * k)))
+                    if k >= 4:                      # past the house rows the fields spread wider
+                        lots.append((k + 0.5, hx + sx * (st + 48 + 92), hy + (HY + 38 + 66 * k)))
+        if zone == "ring":
+            r = w.radius * 0.8
+            order = [0, 4, 2, 6, 1, 5, 3, 7]
+            for j, a in enumerate(order + [o + 0.5 for o in order]):
+                ang = math.pi / 8 + a * math.pi / 4
+                lots.append((j, hx + math.cos(ang) * r, hy + math.sin(ang) * r))
+        lots.sort()
+        out = []
+        for _, x, y in lots:
+            if math.hypot(x - hx, y - hy) + max(sw, sh) / 2 > w.radius - 6:
+                continue                            # keep the whole building inside the border
+            if abs(x - hx) < st + sw / 2 or abs(y - hy) < st + sh / 2:
+                continue                            # never on the main streets
+            out.append((x, y))
+        return out
+
+    def find_spot(self, kind):
+        """The first free planned lot; failing that, any free spot inside the border."""
+        w = self.w
+        for x, y in self.plan_lots(kind):
+            if w.placement_error(kind, x, y) is None:
+                return x, y
         hx, hy = w.hall.x, w.hall.y
         if kind == "tower":
             rings = [w.radius * f for f in (0.78, 0.7, 0.86, 0.62)]
@@ -216,6 +267,9 @@ class Steward:
             for i in range(steps):
                 a = start + i * math.tau / steps
                 x, y = hx + math.cos(a) * r, hy + math.sin(a) * r
+                sw, sh = S.BUILDINGS[kind]["size"]
+                if abs(x - hx) < S.STREET_HALF + sw / 2 or abs(y - hy) < S.STREET_HALF + sh / 2:
+                    continue                    # keep the main streets clear
                 if w.placement_error(kind, x, y) is None:
                     return x, y
         return None

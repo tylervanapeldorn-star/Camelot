@@ -264,7 +264,8 @@ class World:
                     a = self.rng.random() * math.tau
                     r = self.rng.uniform(rmin, rmax)
                     x, y = cx + math.cos(a) * r, cy + math.sin(a) * r
-                    if 40 < x < S.WORLD_W - 40 and 40 < y < S.WORLD_H - 40:
+                    on_street = (abs(x - cx) < S.STREET_HALF + 20 or abs(y - cy) < S.STREET_HALF + 20) and r < 900
+                    if 40 < x < S.WORLD_W - 40 and 40 < y < S.WORLD_H - 40 and not on_street:
                         self.nodes.append(Node(kind, x, y))
                         break
         scatter("berry", 7, 110, 230)

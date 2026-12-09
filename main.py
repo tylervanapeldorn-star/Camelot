@@ -275,6 +275,16 @@ class Game:
                     pygame.draw.rect(scr, COL["grass2"], (gx, gy, g, g))
         hx, hy = self.to_screen(w.hall.x, w.hall.y)
         pygame.draw.circle(scr, (96, 135, 80), (hx, hy), w.radius, 3)
+        # the main streets of the town plan, crossing at the hall
+        st, R_ = S.STREET_HALF, int(w.radius)
+        for rr in ((hx - R_, hy - st, 2 * R_, 2 * st), (hx - st, hy - R_, 2 * st, 2 * R_)):
+            pygame.draw.rect(scr, (128, 108, 76), rr)
+        for d in (-1, 1):   # back lanes between the house rows
+            for lane in (132, 256):
+                for side in (-1, 1):
+                    x1 = S.PLAN_HALL[0] + st + 8
+                    if R_ - 30 > x1:
+                        pygame.draw.rect(scr, (110, 100, 72), (hx + x1 if side > 0 else hx - R_ + 30, hy + d * lane - 8, R_ - 30 - x1, 16))
         # raid direction hint
         if w.raid_info and w.phase == "night":
             a = w.raid_info["angle"]

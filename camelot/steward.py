@@ -91,6 +91,7 @@ class Steward:
         if w.job_cap("healer"):
             give("healer", 2 if self.wounded() >= 3 else 1)
         give("smith", w.job_cap("smith") if pop >= 12 else 0)
+        give("miner", min(w.job_cap("miner"), 1 + pop // 12) if pop >= 10 else 0)
         give("innkeeper", w.job_cap("innkeeper") if pop >= 8 else 0)
         give("baker", w.job_cap("baker") if pop >= 8 else 0)
         give("merchant", w.job_cap("merchant") if pop >= 12 else 0)
@@ -149,6 +150,8 @@ class Steward:
         if w.tier >= 1 and w.pop >= 10 and n("bakery") < 1 + w.pop // 30:
             out.append(("bakery", "bread to stretch the food"))
         if w.tier >= 2:
+            if w.pop >= 12 and n("mine") < 1:
+                out.append(("mine", "iron for tools and arms"))
             if n("school") < 1:
                 out.append(("school", "faster research"))
             if n("barracks") < 1:
@@ -185,7 +188,8 @@ class Steward:
     def keep(self):
         """How much of each good to hold on to before selling the rest."""
         w = self.w
-        need = dict(wood=150, stone=80, food=max(2, w.upkeep) * 4, gold=20)
+        need = dict(wood=150, stone=80, food=max(2, w.upkeep) * 4, gold=20,
+                    clay=40 if w.tier >= 1 else 0, iron=30 if w.tier >= 2 else 0, herbs=15 if w.count("chapel") else 0)
         for k, v in (w.upgrade_cost() or {}).items():
             if k in need:
                 need[k] += v

@@ -11,8 +11,8 @@ SIDE_PANEL = 230
 DAY_LEN = 110.0      # seconds of daylight
 NIGHT_LEN = 40.0    # minimum seconds of night (raids must also be cleared)
 
-RESOURCES = ("wood", "stone", "food", "gold", "crowns")   # crowns: the coin every community accepts (trade)
-START_RESOURCES = dict(wood=0, stone=0, food=10, gold=0, crowns=0)
+RESOURCES = ("wood", "stone", "food", "gold", "crowns", "clay", "iron", "herbs")   # crowns: the coin every community accepts (trade)
+START_RESOURCES = dict(wood=0, stone=0, food=10, gold=0, crowns=0, clay=0, iron=0, herbs=0)
 
 # ---- Settlement tiers -------------------------------------------------------
 TIERS = [
@@ -39,7 +39,7 @@ BUILDINGS = {
                        color=(130, 95, 60), desc="Drop-off point for gatherers"),
     "tavern":     dict(name="Tavern",     key="6", build=18, size=(60, 48), cost=dict(wood=70, stone=30, gold=10),  hp=200, tier=1, workers=1,
                        color=(160, 80, 50), desc="Word spreads: settlers arrive faster"),
-    "barracks":   dict(name="Barracks",   key="7", build=22, size=(72, 50), cost=dict(wood=80, stone=40, gold=20),  hp=300, tier=2,
+    "barracks":   dict(name="Barracks",   key="7", build=22, size=(72, 50), cost=dict(wood=80, stone=40, gold=20, iron=10), hp=300, tier=2,
                        color=(120, 60, 60), desc="+4 guard slots, tougher guards"),
     "market":     dict(name="Market",     key="8", build=18, size=(64, 50), cost=dict(wood=60, stone=30),           hp=200, tier=2, workers=1,
                        color=(180, 140, 40), desc="+1 gold per settler each dawn"),
@@ -51,7 +51,7 @@ BUILDINGS = {
                        color=(150, 120, 70), desc="2 scouts explore the wilds for supplies and lost people"),
     "range":      dict(name="Archery Range", key="B", build=16, size=(70, 46), cost=dict(wood=60, stone=10),     hp=220, tier=1,
                        color=(140, 120, 70), desc="+3 archer slots. Archers shoot from range"),
-    "forge":      dict(name="Forge",      key="F", build=20, size=(56, 46), cost=dict(wood=60, stone=60, gold=20), hp=260, tier=2, workers=2,
+    "forge":      dict(name="Forge",      key="F", build=20, size=(56, 46), cost=dict(wood=60, stone=60, gold=20, iron=15), hp=260, tier=2, workers=2,
                        color=(90, 80, 80), desc="2 smiths: each gives +15% damage to guards, archers, towers"),
     "garden":     dict(name="Garden",     key="V", build=4, size=(44, 34), cost=dict(wood=10, food=10),         hp=60, tier=0, deco=True,
                        color=(110, 160, 80), desc="Flowers, herbs and a bench. +3 cozy"),
@@ -59,9 +59,11 @@ BUILDINGS = {
                        color=(120, 130, 140), desc="A place to meet and gossip. +4 cozy"),
     "statue":     dict(name="Statue",     key="M", build=20, size=(32, 32), cost=dict(stone=80, gold=40),       hp=400, tier=3, deco=True,
                        color=(200, 200, 190), desc="A monument to your people. +8 cozy"),
-    "bakery":     dict(name="Bakery",     key="O", build=14, size=(50, 42), cost=dict(wood=40, stone=20),         hp=180, tier=1, workers=2,
+    "mine":       dict(name="Mine",       key="Q", build=18, size=(50, 44), cost=dict(wood=60, stone=40),         hp=240, tier=2, workers=3,
+                       color=(110, 95, 85), desc="3 miners dig iron (and gold from veins, from Town)"),
+    "bakery":     dict(name="Bakery",     key="O", build=14, size=(50, 42), cost=dict(wood=40, stone=20, clay=15), hp=180, tier=1, workers=2,
                        color=(190, 130, 80), desc="2 bakers: bread makes the food eaten at dawn go further"),
-    "school":     dict(name="School",     key="I", build=20, size=(60, 46), cost=dict(wood=60, stone=50, gold=20), hp=220, tier=2, workers=2,
+    "school":     dict(name="School",     key="I", build=20, size=(60, 46), cost=dict(wood=60, stone=50, gold=20, clay=20), hp=220, tier=2, workers=2,
                        color=(150, 120, 150), desc="2 scholars: research goes faster"),
     "chapel":     dict(name="Chapel",     key="C", build=24, size=(54, 62), cost=dict(wood=80, stone=120, gold=60), hp=300, tier=3,
                        color=(200, 195, 175), desc="+2 healer slots. Healers mend the wounded"),
@@ -81,9 +83,9 @@ UPGRADE_DESC = dict(
     scoutcamp="+1 scout slot and scouts see 25% further a level",
     range="+2 archer slots a level", forge="+1 smith slot a level (and +1 to the smith cap)",
     chapel="+1 healer slot, healing 30% faster and +3 cozy a level", bakery="+1 baker slot a level",
-    school="+1 scholar slot a level", garden="+3 cozy a level", well="+4 cozy a level",
+    school="+1 scholar slot a level", mine="+1 miner slot a level", garden="+3 cozy a level", well="+4 cozy a level",
     statue="+8 cozy a level")
-JOB_EXTRA = dict(lodge=1, forge=1, range=2, chapel=1, scoutcamp=1, bakery=1, school=1, tavern=1, market=1)   # extra job slots per level above 1
+JOB_EXTRA = dict(lodge=1, forge=1, range=2, chapel=1, scoutcamp=1, bakery=1, school=1, tavern=1, market=1, mine=1)   # extra job slots per level above 1
 
 # ---- Cozy level ------------------------------------------------------------------
 # Comfort points from homes, gathering places and decorations (x building level), plus 2 + 2 per settlement
@@ -100,14 +102,14 @@ COZY_LEVELS = (
 )
 
 # ---- People ------------------------------------------------------------------
-JOBS = ("woodcutter", "builder", "mason", "farmer", "hunter", "scout", "baker", "innkeeper", "merchant", "scholar",
+JOBS = ("woodcutter", "builder", "mason", "miner", "farmer", "hunter", "scout", "baker", "innkeeper", "merchant", "scholar",
         "smith", "guard", "archer", "healer")
-JOB_COLORS = dict(idle=(220, 220, 200), woodcutter=(90, 170, 70), mason=(150, 150, 170),
+JOB_COLORS = dict(idle=(220, 220, 200), woodcutter=(90, 170, 70), mason=(150, 150, 170), miner=(120, 95, 75),
                   farmer=(230, 200, 80), guard=(70, 120, 220), builder=(225, 130, 55),
                   hunter=(120, 150, 60), scout=(215, 165, 95), baker=(235, 215, 170), innkeeper=(170, 90, 60),
                   merchant=(200, 160, 60), scholar=(140, 110, 170), smith=(120, 110, 120), archer=(60, 160, 170), healer=(235, 235, 245))
 JOB_RESOURCE = dict(woodcutter="wood", mason="stone", farmer="food")
-GATHER_TIME = dict(wood=0.7, stone=0.9, food=0.6)   # seconds per unit
+GATHER_TIME = dict(wood=0.7, stone=0.9, food=0.6, clay=0.8, iron=1.1, herbs=0.7, gold=1.4)   # seconds per unit
 CARRY = 5
 FARM_TIME = 5.0            # seconds per food per farmer
 SETTLER_SPEED = 95
@@ -130,7 +132,7 @@ REPAIR_RATE = 10           # hp per second a builder restores when no sites are 
 BUILD_REACH = 14           # how close (to the edge) a builder must stand to work
 
 # Jobs that need a building: slots per building (the job's cap is the sum)
-JOB_SLOTS = dict(hunter=("lodge", 2), scout=("scoutcamp", 2), baker=("bakery", 2), innkeeper=("tavern", 1),
+JOB_SLOTS = dict(hunter=("lodge", 2), miner=("mine", 3), scout=("scoutcamp", 2), baker=("bakery", 2), innkeeper=("tavern", 1),
                  merchant=("market", 1), scholar=("school", 2), smith=("forge", 2), archer=("range", 3), healer=("chapel", 2))
 HUNT_TIME = 3.0            # seconds spent hunting out past the border
 HUNT_FOOD = 4              # food per trip
@@ -181,6 +183,9 @@ ARCHER_RANGE = 175
 ARCHER_COOLDOWN = 1.0
 HEAL_RATE = 8              # hp per second
 HEAL_REACH = 30
+HERB_HEAL = 1.5            # healers heal this much faster while there are herbs in store...
+HERB_HP = 20               # ...using one herb per this much health mended
+CLAY_KEEP = 60             # masons dig clay (one in three) while stores are below this
 
 LEADER_SPEED = 190
 LEADER_HP = 140
@@ -203,6 +208,11 @@ NODE_SPECS = {
     "tree":  dict(resource="wood",  amount=30, radius=16),
     "rock":  dict(resource="stone", amount=45, radius=18),
     "berry": dict(resource="food",  amount=12, radius=11, regrow=7.0),
+    # more of the land's riches; "tier" is the settlement stage needed before anyone can harvest them
+    "herbs": dict(resource="herbs", amount=8,  radius=10, regrow=10.0, name="Herb patch"),
+    "clay":  dict(resource="clay",  amount=40, radius=15, tier=1, name="Clay pit"),
+    "iron":  dict(resource="iron",  amount=50, radius=17, tier=2, name="Iron deposit"),
+    "goldvein": dict(resource="gold", amount=30, radius=15, tier=3, name="Gold vein"),
 }
 
 # ---- Enemies -----------------------------------------------------------------
@@ -249,7 +259,7 @@ STEWARD_BUILD_EVERY = 5.0  # seconds between building reviews
 # Town plan (Steward.plan_lots): two main streets cross at the hall. Homes (and gardens, wells) stand in
 # tidy rows along the east-west street, the craft quarter lines the street north, fields the street south,
 # a square of civic buildings sits just north and south of the hall, and towers ring the border evenly.
-PLAN_ZONE = dict(hut="homes", garden="homes", well="homes", farm="fields", storehouse="crafts", bakery="crafts", school="square", lodge="crafts",
+PLAN_ZONE = dict(hut="homes", garden="homes", well="homes", farm="fields", storehouse="crafts", mine="crafts", bakery="crafts", school="square", lodge="crafts",
                  scoutcamp="crafts", forge="crafts", range="crafts", barracks="crafts", tavern="square",
                  market="square", chapel="square", statue="square", tower="ring")
 STREET_HALF = 22           # half the width of the main streets
@@ -269,8 +279,8 @@ LEADER_HOME_COOLDOWN = 20  # seconds between uses of "return to the hall" (X)
 # ---- Trade with neighbouring communities (camelot/trade.py) ----
 # Crowns are the shared currency of the realm: every community takes them. Sell goods for crowns,
 # buy goods with crowns. Caravans visit by day; a finished Market lets you trade any time.
-TRADE_GOODS = ("wood", "stone", "food", "gold")
-BASE_PRICE = dict(wood=1.0, stone=1.6, food=1.2, gold=5.0)   # crowns per unit, before demand
+TRADE_GOODS = ("wood", "stone", "food", "gold", "clay", "iron", "herbs")
+BASE_PRICE = dict(wood=1.0, stone=1.6, food=1.2, gold=5.0, clay=1.4, iron=3.0, herbs=2.0)   # crowns per unit, before demand
 BUY_MARKUP = 1.3           # buying costs this much more than selling earns
 TRADE_LOT = 10             # units per trade
 SATURATION = 0.05          # each lot sold lowers that town's demand by this share (buying raises it)
@@ -289,17 +299,17 @@ TECHS = {
     "axes":      dict(name="Sharpened Axes",    branch=0, col=0, tier=0, req=(),                     cost=dict(wood=30, food=10),            time=25, desc="Wood is cut 30% faster"),
     "quarry":    dict(name="Quarrying",         branch=0, col=1, tier=1, req=("axes",),              cost=dict(wood=50, stone=20),           time=35, desc="Stone is quarried 30% faster"),
     "baskets":   dict(name="Carts & Baskets",   branch=0, col=2, tier=1, req=("axes",),              cost=dict(wood=60),                     time=30, desc="Gatherers carry 8 instead of 5"),
-    "guilds":    dict(name="Craft Guilds",      branch=0, col=3, tier=3, req=("quarry", "baskets"),  cost=dict(wood=120, stone=120, gold=60), time=60, desc="Buildings cost 20% less and go up 50% faster"),
+    "guilds":    dict(name="Craft Guilds",      branch=0, col=3, tier=3, req=("quarry", "baskets"),  cost=dict(wood=120, stone=120, gold=60, clay=30), time=60, desc="Buildings cost 20% less and go up 50% faster"),
     "rotation":  dict(name="Crop Rotation",     branch=1, col=0, tier=0, req=(),                     cost=dict(wood=20, food=20),            time=25, desc="Farms grow food 40% faster"),
     "snares":    dict(name="Snares & Trails",   branch=1, col=1, tier=1, req=("rotation",),          cost=dict(wood=40, food=20),            time=30, desc="Hunters bring back 6 food, berries regrow twice as fast"),
     "smoking":   dict(name="Smoking & Salting", branch=1, col=2, tier=2, req=("rotation",),          cost=dict(wood=80, stone=40, gold=20),  time=45, desc="Settlers eat 25% less at dawn"),
     "plough":    dict(name="Heavy Plough",      branch=1, col=3, tier=3, req=("smoking",),           cost=dict(wood=120, stone=60, gold=50), time=60, desc="Each farm takes 3 farmers"),
     "spears":    dict(name="Spears & Shields",  branch=2, col=0, tier=1, req=(),                     cost=dict(wood=50, stone=20),           time=30, desc="Guards deal 30% more damage"),
     "fletching": dict(name="Fletching",         branch=2, col=1, tier=1, req=(),                     cost=dict(wood=60, food=10),            time=30, desc="Archers and towers deal 30% more damage and reach 40 further"),
-    "drills":    dict(name="Militia Drills",    branch=2, col=2, tier=2, req=("spears",),            cost=dict(wood=60, stone=40, gold=30),  time=45, desc="Guards and archers get 40% more health, +2 guard slots"),
-    "chivalry":  dict(name="Chivalry",          branch=2, col=3, tier=4, req=("drills", "fletching"), cost=dict(stone=120, gold=120),        time=70, desc="You hit 50% harder, have 200 health and return in 5s"),
+    "drills":    dict(name="Militia Drills",    branch=2, col=2, tier=2, req=("spears",),            cost=dict(wood=60, stone=40, gold=30, iron=10), time=45, desc="Guards and archers get 40% more health, +2 guard slots"),
+    "chivalry":  dict(name="Chivalry",          branch=2, col=3, tier=4, req=("drills", "fletching"), cost=dict(stone=120, gold=120, iron=30), time=70, desc="You hit 50% harder, have 200 health and return in 5s"),
     "tales":     dict(name="Hearth Tales",      branch=3, col=0, tier=0, req=(),                     cost=dict(food=15),                     time=20, desc="Settlers arrive 25% faster"),
     "masonry":   dict(name="Masonry",           branch=3, col=1, tier=1, req=(),                     cost=dict(wood=20, stone=40),           time=35, desc="Buildings and walls get 50% more health, the hall 25%"),
     "coinage":   dict(name="Coinage",           branch=3, col=2, tier=2, req=("tales",),             cost=dict(stone=30, gold=30),           time=40, desc="+1 gold per settler each dawn"),
-    "charter":   dict(name="Royal Charter",     branch=3, col=3, tier=4, req=("coinage", "masonry"), cost=dict(stone=100, gold=200),         time=70, desc="Settlement upgrades cost 25% less, +4 housing"),
+    "charter":   dict(name="Royal Charter",     branch=3, col=3, tier=4, req=("coinage", "masonry"), cost=dict(stone=100, gold=200, clay=40), time=70, desc="Settlement upgrades cost 25% less, +4 housing"),
 }

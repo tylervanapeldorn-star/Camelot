@@ -13,16 +13,18 @@ VIEW_W, VIEW_H = PANEL_X, S.SCREEN_H - S.TOP_BAR - S.BOTTOM_BAR
 COL = dict(grass=(74, 110, 62), grass2=(68, 103, 57), ui=(30, 28, 34), ui2=(46, 42, 52), text=(235, 230, 215),
            dim=(160, 155, 145), good=(120, 210, 120), bad=(230, 100, 90), gold=(240, 205, 80))
 RES_COL = dict(wood=(170, 120, 70), stone=(170, 170, 185), food=(220, 190, 80), gold=(240, 205, 80),
-               crowns=(200, 215, 235))
+               crowns=(200, 215, 235), clay=(185, 105, 70), iron=(120, 130, 150), herbs=(110, 190, 100))
+RES_OPEN = dict(clay=1, iron=2)   # settlement tier when a resource shows in the top bar (or once you have some)
 TRADE_RECT = pygame.Rect(170, 150, 560, 330)
 PICK_RECT = pygame.Rect(8, S.TOP_BAR + 22, 290, 140)
 TECH_RECT = pygame.Rect(14, 44, 1022, 580)
 BRANCH_COL = [(150, 110, 60), (150, 160, 60), (170, 70, 60), (90, 110, 170)]
-JOB_LABEL = dict(woodcutter="Woodcutters", builder="Builders", mason="Masons", farmer="Farmers", guard="Guards",
+JOB_LABEL = dict(woodcutter="Woodcutters", builder="Builders", mason="Masons", miner="Miners", farmer="Farmers", guard="Guards",
                  hunter="Hunters", scout="Scouts", baker="Bakers", innkeeper="Innkeepers",
                  merchant="Merchants", scholar="Scholars", smith="Smiths", archer="Archers", healer="Healers")
 JOB_TIP = dict(woodcutter="Cut trees for wood", builder="Build sites, repair damage, else cut wood",
-               mason="Quarry rocks for stone", farmer="Work farms (2 each), else pick berries",
+               mason="Quarry rocks for stone (and dig clay from Township)",
+               miner="Dig iron, and gold from veins at Town. Needs a Mine (3 each)", farmer="Work farms (2 each), else pick berries",
                hunter="Hunt past the border for food. Needs a Hunting Lodge (2 each)",
                scout="Explore the wilds and bring home supplies and lost people. Needs a Scout Camp (2 each)",
                baker="Bake bread: each cuts the food eaten at dawn by 8%. Needs a Bakery (2 each)",
@@ -318,6 +320,19 @@ class Game:
             elif n.kind == "rock":
                 pygame.draw.circle(scr, (125, 125, 135), (sx, sy), n.radius)
                 pygame.draw.circle(scr, (160, 160, 170), (sx - 4, sy - 4), n.radius // 2)
+            elif n.kind in ("clay", "iron", "goldvein"):
+                base = {"clay": (150, 85, 60), "iron": (85, 85, 95), "goldvein": (120, 115, 105)}[n.kind]
+                fleck = {"clay": (200, 120, 85), "iron": (170, 110, 80), "goldvein": (245, 210, 80)}[n.kind]
+                pygame.draw.ellipse(scr, base, (sx - n.radius, sy - n.radius * 0.7, n.radius * 2, n.radius * 1.4))
+                for dx, dy in ((-5, -2), (4, -4), (2, 4)):
+                    pygame.draw.circle(scr, fleck, (sx + dx, sy + dy), 2)
+                if not w.node_open(n):
+                    self.text("locked", (sx, sy + n.radius + 4), self.fs, (200, 150, 130), center=True)
+            elif n.kind == "herbs":
+                pygame.draw.circle(scr, (60, 120, 60), (sx, sy), n.radius)
+                if n.amount > 0:
+                    for dx, dy in ((-3, -3), (3, -2), (0, 3)):
+                        pygame.draw.circle(scr, (170, 230, 140), (sx + dx, sy + dy), 2)
             else:
                 col = (200, 60, 90) if n.amount > 0 else (95, 120, 80)
                 pygame.draw.circle(scr, (50, 95, 50), (sx, sy), n.radius)
@@ -371,6 +386,10 @@ class Game:
                     pygame.draw.polygon(scr, (120, 70, 60), [(r.left, r.top), (r.right, r.top), (sx, r.top - 18)])
                     pygame.draw.line(scr, (240, 210, 90), (sx, sy - 12), (sx, sy + 8), 3)
                     pygame.draw.line(scr, (240, 210, 90), (sx - 7, sy - 5), (sx + 7, sy - 5), 3)
+                elif b.kind == "mine":
+                    pygame.draw.rect(scr, (40, 30, 25), (sx - 10, sy - 4, 20, 16))
+                    pygame.draw.line(scr, (140, 100, 60), (sx - 12, sy - 6), (sx + 12, sy - 6), 3)
+                    pygame.draw.circle(scr, (85, 85, 95), (r.right - 10, r.bottom - 8), 5)
                 elif b.kind == "bakery":
                     pygame.draw.polygon(scr, (150, 80, 50), [(r.left, r.top), (r.right, r.top), (sx, r.top - 14)])
                     pygame.draw.circle(scr, (250, 150, 60) if any(o.working for o in b.workers) else (90, 60, 40), (sx, sy + 6), 7)
@@ -548,9 +567,11 @@ class Game:
         pygame.draw.rect(scr, COL["ui"], (0, 0, S.SCREEN_W, S.TOP_BAR))
         x = 10
         for k in S.RESOURCES:
+            if w.res[k] <= 0 and w.tier < RES_OPEN.get(k, 0):
+                continue
             pygame.draw.circle(scr, RES_COL[k], (x + 6, 17), 6)
             r = self.text(f"{w.res[k]}", (x + 16, 8), self.f)
-            x = r.right + 20
+            x = r.right + (12 if len(S.RESOURCES) > 5 else 20)
         r = self.text(f"Pop {w.pop}/{w.housing}", (x + 10, 8), self.f, COL["good"] if w.pop < w.housing else COL["dim"])
         x = r.right + 24
         upkeep = w.upkeep
@@ -753,13 +774,14 @@ class Game:
                 "Survive nightly raids: looters, rebels, warbands and finally armies.", "",
                 "WASD / arrows  move your leader (auto-attacks nearby foes)",
                 "SPACE (hold)   gather from nearby trees, rocks, berries",
-                "1-9, 0, L, B, F, O, I, V, N, M, C  pick a building, click the map to place it, right-click to remove",
+                "1-9, 0, L, B, F, O, I, Q, V, N, M, C  pick a building, click the map to place it, right-click to remove",
                 "Click a building, then Y to upgrade it (3 levels). Gardens, wells and statues make it cozier",
                 "Builders       construct sites and repair damage. Hold SPACE at a site to build it yourself",
                 "Walls          drag with the mouse to paint a line",
                 "Jobs panel     set how many of each job you want (hover a job to see what it does)",
                 "Hunters, scouts, smiths, archers, healers need a lodge, scout camp, forge, range or chapel",
                 "Bakers, innkeepers, merchants, scholars work at a bakery, tavern, market or school. Folk sleep at night",
+                "Clay (Township), iron (Village, Mine) and gold veins (Town) need a bigger town. Herbs help healers",
                 "Scouts roam the wilds and bring back supplies and lost people. Walk up to a find to take it yourself",
                 "Mouse wheel or +/-  zoom     TAB or the x1-x8 buttons  game speed",
                 "J / G  auto jobs / auto build     T  trade for crowns (caravan or Market)",

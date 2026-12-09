@@ -287,6 +287,11 @@ class World:
         scatter("tree", 150, 900, 2400)
         scatter("rock", 40, 900, 2400)
         scatter("berry", 24, 900, 2400)
+        # the land's other riches, mostly further out (some can't be harvested until the settlement grows)
+        scatter("herbs", 30, 250, 1800)
+        scatter("clay", 18, 350, 1500)
+        scatter("iron", 22, 700, 2300)
+        scatter("goldvein", 10, 1200, 2400)
 
     def add_find(self):
         """Scatter one new find out in the wilds, away from the hall and other finds."""
@@ -459,8 +464,11 @@ class World:
             return None
         m = S.UPGRADE_COST_MULT[b.level + 1]
         cost = {k: max(1, round(v * m)) for k, v in self.build_cost(b.kind).items()}
+        total = sum(cost.values())
         if b.level + 1 == 3:
-            cost["gold"] = cost.get("gold", 0) + 10 + round(sum(cost.values()) / 12)
+            cost["gold"] = cost.get("gold", 0) + 10 + round(total / 12)
+            cost["iron"] = cost.get("iron", 0) + 3 + round(total / 30)
+        cost["clay"] = cost.get("clay", 0) + 4 + round(total / 20)
         return cost
 
     def building_upgrade_error(self, b):
@@ -616,10 +624,14 @@ class World:
     def nearest_dropoff(self, x, y):
         return min(self.dropoffs(), key=lambda b: dist(x, y, b.x, b.y))
 
+    def node_open(self, n):
+        """Whether the settlement is far enough along to harvest this node."""
+        return S.NODE_SPECS[n.kind].get("tier", 0) <= self.tier
+
     def nearest_node(self, x, y, resource, maxd=1e9):
         best, bd = None, maxd
         for n in self.nodes:
-            if n.resource == resource and n.alive:
+            if n.resource == resource and n.alive and self.node_open(n):
                 d = dist(x, y, n.x, n.y)
                 if d < bd:
                     best, bd = n, d
@@ -792,6 +804,8 @@ class World:
             fit += 2.0 * t["bravery"] + 0.5 * t["loyalty"]
         elif job in ("builder", "mason", "woodcutter", "smith"):
             fit += 1.5 * t["diligence"]
+        elif job == "miner":
+            fit += t["diligence"] + 0.5 * t["bravery"]
         elif job in ("innkeeper", "merchant"):
             fit += 1.5 * t["sociability"]
         elif job == "scholar":
@@ -884,7 +898,9 @@ class World:
         elif s.job == "builder":
             self.builders.update(s, dt)
         elif s.job in ("woodcutter", "mason"):
-            self.update_gatherer(s, S.JOB_RESOURCE[s.job], dt)
+            self.update_gatherer(s, self.mason_res(s) if s.job == "mason" else "wood", dt)
+        elif s.job == "miner":
+            self.update_miner(s, dt)
         elif s.job == "farmer":
             self.update_farmer(s, dt)
         elif s.job == "hunter":
@@ -984,7 +1000,7 @@ class World:
         if s.carry >= self.carry_max or (s.carry > 0 and s.target is None and s.timer < 0):
             drop = self.nearest_dropoff(s.x, s.y)
             if self.move(s, drop.x, drop.y + drop.h / 2 + 6, S.SETTLER_SPEED, dt):
-                self.res[res] += s.carry + (drop.level - 1 if drop.kind == "storehouse" else 0)
+                self.res[s.carry_res or res] += s.carry + (drop.level - 1 if drop.kind == "storehouse" else 0)
                 s.carry = 0
                 s.target = None
                 s.timer = 0
@@ -1010,9 +1026,30 @@ class World:
                     self.deplete(node)
                     s.target = None
 
+    def mason_res(self, s):
+        """Masons quarry stone; one in three digs clay while stores are low (from Township)."""
+        if s.carry and s.carry_res in ("stone", "clay"):
+            return s.carry_res
+        if self.tier >= 1 and self.res["clay"] < S.CLAY_KEEP and s.id % 3 == 0:
+            return "clay"
+        return "stone"
+
+    def update_miner(self, s, dt):
+        # miners keep their slot at the mine while their target is the rock they're digging
+        mine = next((b for b in self.buildings if b.kind == "mine" and s in b.workers), None)
+        if mine is None:
+            saved = s.target
+            mine = self.workplace(s, "mine")
+            s.target = saved if isinstance(saved, Node) else None
+        if mine is None:
+            self.update_idle(s, dt)
+            return
+        res = s.carry_res if s.carry else ("gold" if self.tier >= 3 and mine.workers.index(s) == 1 else "iron")
+        self.update_gatherer(s, res, dt)
+
     def deplete(self, node):
-        if node.kind == "berry":
-            node.regrow = S.NODE_SPECS["berry"]["regrow"] * node.max_amount * (0.5 if self.has("snares") else 1.0)
+        if node.kind in ("berry", "herbs"):
+            node.regrow = S.NODE_SPECS[node.kind]["regrow"] * node.max_amount * (0.5 if self.has("snares") else 1.0)
         else:
             self.nodes.remove(node)
             self.fx("puff", x=node.x, y=node.y)
@@ -1219,6 +1256,9 @@ class World:
                     best, bd = o, d
         if best is None:
             chapel = next((b for b in self.buildings if b.kind == "chapel" and b.built), None)
+            if s.carry or (self.res["herbs"] < 20 and self.nearest_node(s.x, s.y, "herbs", self.radius + 200)):
+                self.update_gatherer(s, "herbs", dt)    # nobody hurt: gather herbs
+                return
             if chapel is None:
                 self.update_idle(s, dt)
             else:
@@ -1228,7 +1268,14 @@ class World:
             self.move(s, best.x, best.y, S.SETTLER_SPEED, dt)
             return
         chapel_lv = max([b.level for b in self.buildings if b.kind == "chapel" and b.built] or [1])
-        best.hp = min(best.max_hp, best.hp + S.HEAL_RATE * (1 + 0.3 * (chapel_lv - 1)) * dt)
+        herbs = S.HERB_HEAL if self.res["herbs"] > 0 else 1.0
+        before = best.hp
+        best.hp = min(best.max_hp, best.hp + S.HEAL_RATE * (1 + 0.3 * (chapel_lv - 1)) * herbs * dt)
+        if herbs > 1:
+            self.herb_hp = getattr(self, "herb_hp", 0.0) + best.hp - before
+            if self.herb_hp >= S.HERB_HP:
+                self.herb_hp -= S.HERB_HP
+                self.res["herbs"] -= 1
         s.timer += dt
         if s.timer >= 0.5:
             s.timer = 0
@@ -1461,6 +1508,12 @@ class World:
             node = None
             bd = 46
             for nd in self.nodes:
+                if nd.alive and not self.node_open(nd):
+                    if dist(L.x, L.y, nd.x, nd.y) - nd.radius < 30 and self.time - getattr(L, "lock_said", -9.0) > 1.2:
+                        L.lock_said = self.time
+                        need = S.TIERS[S.NODE_SPECS[nd.kind]["tier"]]["name"]
+                        self.fx("text", x=nd.x, y=nd.y - 18, text=f"Needs {need}", color=(240, 140, 120), ttl=0.9)
+                    continue
                 if nd.alive:
                     d = dist(L.x, L.y, nd.x, nd.y) - nd.radius
                     if d < bd:

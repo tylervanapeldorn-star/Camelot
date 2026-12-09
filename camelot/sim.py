@@ -51,6 +51,11 @@ class Building:
     def is_wall(self):
         return bool(S.BUILDINGS.get(self.kind, {}).get("wall"))
 
+    @property
+    def ground(self):
+        """Lies flat (spike pits): nobody is blocked by it."""
+        return bool(S.BUILDINGS.get(self.kind, {}).get("ground"))
+
 
 class Node:
     def __init__(self, kind, x, y):
@@ -247,6 +252,7 @@ class World:
         self.quota.update(woodcutter=1, builder=1)
         self.builders = Builder(self)
         self.society = Society(self)
+        self._alarm = 130
         self.alert = None             # set when something needs the player's eye (the UI drops the speed to x1)
         self.folk = {}                # settler id -> record kept for the family tree, also after they leave or die
         self.steward = Steward(self)
@@ -702,7 +708,14 @@ class World:
     @property
     def arms_bonus(self):
         """Damage multiplier from smiths working at forges."""
-        return 1.0 + S.SMITH_BONUS * min(S.SMITH_MAX + self.levels("forge"), self.skilled("smith"))
+        return (1.0 + S.SMITH_BONUS * min(S.SMITH_MAX + self.levels("forge"), self.skilled("smith"))) * (1.0 + self.bell_bonus())
+
+    def bell_level(self):
+        return max((b.level for b in self.buildings if b.kind == "belltower" and b.built), default=0)
+
+    def bell_bonus(self):
+        lv = self.bell_level()
+        return S.BELL_BONUS + 0.1 * (lv - 1) if lv else 0.0
 
     def can_afford(self, cost):
         return all(self.res[k] >= v for k, v in cost.items())
@@ -1138,7 +1151,7 @@ class World:
     def update_settler(self, s, dt):
         s.cooldown = max(0, s.cooldown - dt)
         hall = self.hall
-        enemies_near = self.nearest_enemy(s.x, s.y, 130, armed=True)
+        enemies_near = self.nearest_enemy(s.x, s.y, self._alarm, armed=True)
         # civilians run for the hall when raiders get close
         if s.asleep and (enemies_near or s.home not in self.buildings):
             s.asleep = False                        # woken by raiders, or the house is gone
@@ -1706,7 +1719,7 @@ class World:
         tx, ty = (t.x, t.y)
         dx, dy = tx - e.x, ty - e.y
         L = math.hypot(dx, dy) or 1
-        step = e.speed * dt
+        step = e.speed * dt * (S.SPIKE_SLOW if getattr(e, "slow_t", 0) > 0 else 1.0)
         nx, ny = e.x + dx / L * step, e.y + dy / L * step
         blocker = self.blocking(nx, ny, e.radius)
         if blocker is None:
@@ -1792,7 +1805,7 @@ class World:
 
     def blocking(self, x, y, radius):
         for b in self.buildings:
-            if rect_circle_dist(b.rect, x, y) < radius - 1:
+            if rect_circle_dist(b.rect, x, y) < radius - 1 and not b.ground:
                 return b
         return None
 
@@ -1935,8 +1948,56 @@ class World:
             self.say(why or "Your fighters come home.", "info")
 
     # ------------------------------------------------------------ towers
+    def update_spikes(self, dt):
+        """Raiders crossing a spike pit get hurt and slowed; the pit wears down."""
+        pits = [b for b in self.buildings if b.kind == "spikes" and b.built and b.hp >= S.SPIKE_WEAR]
+        for e in self.enemies:
+            e.spike_cd = getattr(e, "spike_cd", 0.0) - dt
+            e.slow_t = getattr(e, "slow_t", 0.0) - dt
+            if e.role == "folk" or not pits:
+                continue
+            for b in pits:
+                if rect_circle_dist(b.rect, e.x, e.y) < e.radius:
+                    e.slow_t = 0.4
+                    if e.spike_cd <= 0 and b.hp >= S.SPIKE_WEAR:
+                        e.spike_cd = S.SPIKE_EVERY
+                        b.hp -= S.SPIKE_WEAR
+                        self.hit_enemy(e, S.BUILDINGS["spikes"]["damage"] * (1 + 0.5 * (b.level - 1)), b.x, b.y)
+                    break
+
+    def update_hall_shots(self, dt):
+        h, spec = self.hall, S.HALL_SHOTS
+        if self.tier < spec["tier"]:
+            return
+        h.cooldown = max(0, getattr(h, "cooldown", 0) - dt)
+        if h.cooldown > 0:
+            return
+        foe = self.nearest_enemy(h.x, h.y, spec["range"] + self.shot_reach)
+        if foe:
+            h.cooldown = spec["rate"]
+            self.fx("shot", x=h.x, y=h.y - 30, x2=foe.x, y2=foe.y, ttl=0.12)
+            self.hit_enemy(foe, (spec["damage"] + 3 * (self.tier - spec["tier"])) * self.arms_bonus * self.shot_mult, h.x, h.y)
+
+    def update_catapult(self, b, dt):
+        spec = S.BUILDINGS["catapult"]
+        foe = self.nearest_enemy(b.x, b.y, spec["range"] + self.shot_reach + 30 * (b.level - 1))
+        if not foe:
+            return
+        b.cooldown = spec["rate"]
+        dmg = spec["damage"] * self.arms_bonus * (1 + 0.3 * (b.level - 1))
+        self.fx("shot", x=b.x, y=b.y - 14, x2=foe.x, y2=foe.y, ttl=0.3)
+        self.fx("ring", x=foe.x, y=foe.y, r=spec["splash"], ttl=0.35)
+        for e in [e for e in self.enemies if dist(e.x, e.y, foe.x, foe.y) < spec["splash"] + e.radius]:
+            self.hit_enemy(e, dmg, foe.x, foe.y)
+
     def update_towers(self, dt):
+        self.update_hall_shots(dt)
         for b in self.buildings:
+            if b.kind == "catapult" and b.built:
+                b.cooldown = max(0, b.cooldown - dt)
+                if b.cooldown <= 0:
+                    self.update_catapult(b, dt)
+                continue
             if b.kind not in ("tower", "outpost") or not b.built:
                 continue
             b.cooldown = max(0, b.cooldown - dt)
@@ -2070,11 +2131,13 @@ class World:
         for s in self.settlers:
             if not s.child:                     # babies stay 0 until they jump to ADULT_AGE
                 s.age += yrs
+        self._alarm = S.BELL_ALARM if self.bell_level() else 130     # how close raiders get before civilians run
         for s in list(self.settlers):
             self.update_settler(s, dt)
         for e in list(self.enemies):
             self.update_enemy(e, dt)
         self.update_towers(dt)
+        self.update_spikes(dt)
         self.rivals.update(dt)
         if self.war is not None and (self.spawn_queue or self.raiders()):
             self.call_off("A warband is coming! Your fighters hurry home.")

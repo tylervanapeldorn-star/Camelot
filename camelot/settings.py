@@ -71,6 +71,14 @@ BUILDINGS = {
                        color=(150, 120, 150), desc="2 scholars: research goes faster"),
     "chapel":     dict(name="Chapel",     key="C", build=24, size=(54, 62), cost=dict(wood=80, stone=120, gold=60, bricks=20), hp=300, tier=3,
                        color=(200, 195, 175), desc="+2 healer slots. Healers mend the wounded"),
+    # ---- more defences (no hotkey: pick them in the Build menu's Military tab)
+    "spikes":     dict(name="Spike Pit",  key="", build=2, size=(22, 22), cost=dict(wood=6),                     hp=60, tier=1, wall=True, ground=True,
+                       color=(110, 90, 60), damage=12, desc="Sharpened stakes: hurt and slow raiders who cross them. Drag to paint. Wears down; builders mend it"),
+    "belltower":  dict(name="Bell Tower", key="", build=18, size=(30, 30), cost=dict(wood=60, stone=40, iron=6),   hp=260, tier=2,
+                       color=(150, 130, 100), desc="Rings when raiders cross the border: people take cover sooner and fighters hit 15% harder"),
+    "catapult":   dict(name="Catapult",   key="", build=26, size=(40, 40), cost=dict(wood=120, stone=60, iron=20, planks=10), hp=300, tier=3,
+                       color=(130, 100, 70), range=420, damage=30, rate=4.0, splash=60,
+                       desc="Hurls stones far: hits every raider near where they land"),
     # ---- the economy: workshops that turn raw goods into made goods (see RECIPES). No hotkey: pick them in the build bar.
     "sawmill":    dict(name="Sawmill",    key="", build=14, size=(54, 42), cost=dict(wood=50, stone=15),          hp=200, tier=1, workers=2,
                        color=(150, 110, 70), desc="2 sawyers: 3 wood into 2 planks"),
@@ -130,7 +138,8 @@ UPGRADE_TIER = (0, 0, 1, 3)            # index = level being bought
 UPGRADE_COST_MULT = (0, 0, 1.5, 2.5)
 UPGRADE_DESC = dict(
     hut="+1 housing and +1 cozy a level", farm="Farmers here work 25% faster a level", palisade="+50% health a level",
-    stonewall="+50% health a level", tower="+30% damage and +30 range a level",
+    stonewall="+50% health a level", spikes="+50% damage a level", belltower="+10% more fighter damage a level",
+    catapult="+30% damage a level", tower="+30% damage and +30 range a level",
     storehouse="Each load dropped here brings +1 a level", tavern="Settlers arrive 4s sooner, +3 cozy and +1 innkeeper a level",
     barracks="+2 guard slots a level", market="+1 gold per 2 settlers each dawn and +1 merchant a level", lodge="+1 hunter slot a level",
     scoutcamp="+1 scout slot and scouts see 25% further a level",
@@ -445,11 +454,19 @@ STEWARD_BUILD_EVERY = 5.0  # seconds between building reviews
 # Town plan (Steward.plan_lots): two main streets cross at the hall. Homes (and gardens, wells) stand in
 # tidy rows along the east-west street, the craft quarter lines the street north, fields the street south,
 # a square of civic buildings sits just north and south of the hall, and towers ring the border evenly.
+# defences: spike pits, the bell tower, catapults and the hall's own archers
+SPIKE_EVERY = 0.7          # seconds between one raider's hits from the same pit
+SPIKE_WEAR = 6             # pit health lost per hit; it stops working below this (builders mend it)
+SPIKE_SLOW = 0.5           # raiders cross pits at this share of their speed
+BELL_BONUS = 0.15          # fighter and tower damage with a bell tower (+0.1 a level)
+BELL_ALARM = 300           # with a bell, civilians take cover from raiders this close (else 130)
+HALL_SHOTS = dict(tier=2, range=240, damage=8, rate=1.2)   # from Village the hall's archers shoot too (+3 damage a tier)
 PLAN_ZONE = dict(hut="homes", garden="homes", well="homes", farm="fields", storehouse="crafts", mine="crafts", bakery="crafts", school="square", lodge="crafts",
                  scoutcamp="crafts", forge="crafts", range="crafts", barracks="crafts", tavern="square",
                  market="square", chapel="square", statue="square", tower="ring",
                  sawmill="crafts", pasture="fields", brickworks="crafts", weavery="crafts", brewery="crafts", workshop="crafts",
-                 fletchery="crafts", weaponsmith="crafts", armorsmith="crafts")
+                 fletchery="crafts", weaponsmith="crafts", armorsmith="crafts",
+                 belltower="square", catapult="square")
 STREET_HALF = 22           # half the width of the main streets
 PLAN_HALL = (90, 75)       # room kept around the hall (its biggest size, half width and height)
 HOME_ROWS = (48, 92, 172, 216, 296, 340)   # house rows either side of the street: pairs back to back, lanes between

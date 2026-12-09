@@ -87,7 +87,8 @@ SPEEDS = [1, 2, 4, 8]
 BUILD_GROUPS = [("Homes & town", ["hut", "tavern", "market", "school", "chapel", "garden", "well", "statue"]),
                 ("Food", ["farm", "lodge", "bakery", "pasture", "brewery"]),
                 ("Industry", ["storehouse", "mine", "sawmill", "brickworks", "weavery", "workshop", "scoutcamp", "outpost"]),
-                ("Military", ["palisade", "stonewall", "tower", "barracks", "range", "forge", "fletchery", "weaponsmith", "armorsmith"])]
+                ("Military", ["palisade", "stonewall", "spikes", "tower", "belltower", "catapult", "barracks", "range", "forge", "fletchery",
+                              "weaponsmith", "armorsmith"])]
 for _k in S.BUILDINGS:                    # anything new lands in Industry
     if not any(_k in g[1] for g in BUILD_GROUPS):
         BUILD_GROUPS[2][1].append(_k)

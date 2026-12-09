@@ -195,6 +195,12 @@ class Steward:
             home_towers = sum(1 for b in w.buildings if b.kind == "tower" and math.hypot(b.x - w.hall.x, b.y - w.hall.y) <= w.radius)
             if home_towers < 2 + 2 * w.tier:
                 out.append(("tower", "defence"))
+            if n("spikes") < 4 * w.tier:
+                out.append(("spikes", "slow raiders at the border"))
+            if w.tier >= 2 and n("belltower") < 1:
+                out.append(("belltower", "warn everyone when raiders come"))
+            if w.tier >= 3 and n("catapult") < w.tier - 2:
+                out.append(("catapult", "hit raiders from afar"))
             if n("storehouse") < 1:
                 out.append(("storehouse", "shorter trips for gatherers"))
             if n("range") < 1 + w.tier // 2:
@@ -418,6 +424,18 @@ class Steward:
         """The first free planned lot; failing that, any free spot inside the border, then inside an outpost's ring.
         With op, a spot in that outpost's ring (a mine goes by its iron)."""
         w = self.w
+        if kind == "spikes" and op is None:         # on the border, in front of the towers
+            hx, hy = w.hall.x, w.hall.y
+            for f in (0.92, 0.88, 0.96, 0.84):
+                r = w.radius * f
+                steps = int(2 * math.pi * r / 30)
+                start = w.rng.random() * math.tau
+                for i in range(steps):
+                    a = start + i * math.tau / steps
+                    x, y = hx + math.cos(a) * r, hy + math.sin(a) * r
+                    if w.placement_error(kind, x, y) is None:
+                        return x, y
+            return None
         if op is not None:
             focus = None
             if kind == "mine":

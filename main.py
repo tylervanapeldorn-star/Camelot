@@ -13,7 +13,7 @@ VIEW_W, VIEW_H = PANEL_X, S.SCREEN_H - S.TOP_BAR - S.BOTTOM_BAR
 COL = dict(grass=(74, 110, 62), grass2=(68, 103, 57), ui=(30, 28, 34), ui2=(46, 42, 52), text=(235, 230, 215),
            dim=(160, 155, 145), good=(120, 210, 120), bad=(230, 100, 90), gold=(240, 205, 80))
 RES_COL = dict(wood=(170, 120, 70), stone=(170, 170, 185), food=(220, 190, 80), gold=(240, 205, 80))
-JOB_LABEL = dict(woodcutter="Woodcutters", mason="Masons", farmer="Farmers", guard="Guards")
+JOB_LABEL = dict(woodcutter="Woodcutters", builder="Builders", mason="Masons", farmer="Farmers", guard="Guards")
 SPEEDS = [1, 2, 4]
 
 
@@ -107,8 +107,9 @@ class Game:
                 elif self.in_view(mx, my):
                     b = w.building_at(*self.to_world(mx, my))
                     if b and b is not w.hall:
+                        was_site = not b.built
                         w.demolish(b)
-                        self.flash("Demolished (half refunded)")
+                        self.flash("Site cancelled (full refund)" if was_site else "Demolished (half refunded)")
         elif ev.type == pygame.MOUSEBUTTONUP and ev.button == 1:
             self.painting = False
 
@@ -193,6 +194,21 @@ class Game:
                 pygame.draw.rect(scr, (90, 80, 70), r, 3)
                 pygame.draw.polygon(scr, (170, 50, 50), [(sx - 14, r.top), (sx + 14, r.top), (sx, r.top - 22)])
                 self.text(S.TIERS[w.tier]["name"], (sx, r.bottom + 10), self.fs, center=True)
+            elif not b.built:
+                # construction site: faint outline, scaffolding, and the finished part rising from the bottom
+                spec = S.BUILDINGS[b.kind]
+                site = pygame.Surface(r.size, pygame.SRCALPHA)
+                site.fill((*spec["color"], 70))
+                done = int(r.h * b.build_frac)
+                pygame.draw.rect(site, (*spec["color"], 230), (0, r.h - done, r.w, done))
+                scr.blit(site, r)
+                for i in range(r.left + 6, r.right, 12):
+                    pygame.draw.line(scr, (205, 175, 120), (i, r.top), (i, r.bottom), 1)
+                pygame.draw.line(scr, (205, 175, 120), r.topleft, r.bottomright, 1)
+                pygame.draw.line(scr, (205, 175, 120), r.topright, r.bottomleft, 1)
+                pygame.draw.rect(scr, (225, 195, 130), r, 1)
+                self.bar(sx - 20, r.top - 8, 40, b.build_frac, (240, 200, 80))
+                continue
             else:
                 spec = S.BUILDINGS[b.kind]
                 pygame.draw.rect(scr, spec["color"], r)
@@ -236,6 +252,10 @@ class Game:
                 pygame.draw.circle(scr, (255, 255, 255), self.to_screen(f["x"], f["y"]), 12, 2)
             elif k == "puff":
                 pygame.draw.circle(scr, (220, 220, 210), self.to_screen(f["x"], f["y"]), int(8 + f["t"] * 60), 2)
+            elif k == "hammer":
+                hx_, hy_ = self.to_screen(f["x"], f["y"])
+                pygame.draw.line(scr, (250, 235, 190), (hx_ - 4, hy_ - 4), (hx_ + 4, hy_ + 4), 2)
+                pygame.draw.line(scr, (250, 235, 190), (hx_ + 4, hy_ - 4), (hx_ - 4, hy_ + 4), 2)
             elif k == "ring":
                 pygame.draw.circle(scr, (255, 240, 160), self.to_screen(f["x"], f["y"]), int(f["r"] * f["t"] / f["ttl"]), 4)
             elif k == "text":
@@ -359,7 +379,12 @@ class Game:
             self.button((PANEL_X + 200, y, 22, 22), "+", lambda j=j: w.set_quota(j, 1), True, "", font=self.f)
             y += 27
         self.text(f"Idle: {idle}   Guard slots: {w.guard_slots}", (PANEL_X + 12, y + 2), self.fs, COL["dim"])
-        y += 24
+        y += 16
+        nsites = len(w.sites())
+        if nsites:
+            self.text(f"Sites waiting: {nsites}" + ("  (no builders!)" if not counts["builder"] else ""),
+                      (PANEL_X + 12, y + 2), self.fs, COL["bad"] if not counts["builder"] else COL["dim"])
+        y += 20
         # raid info
         if w.raid_info and (w.phase == "night"):
             self.text(f"RAID: {w.raid_info['title']}", (PANEL_X + 12, y), self.f, COL["bad"])
@@ -416,9 +441,10 @@ class Game:
                 "Survive nightly raids: looters, rebels, warbands and finally armies.", "",
                 "WASD / arrows  move your leader (auto-attacks nearby foes)",
                 "SPACE (hold)   gather from nearby trees, rocks, berries",
-                "1-9 or click   pick a building, click the map to place it, right-click to remove",
+                "1-9 or click   pick a building, click the map to place a site, right-click to remove",
+                "Builders       construct sites and repair damage. Hold SPACE at a site to build it yourself",
                 "Walls          drag with the mouse to paint a line",
-                "Jobs panel     set how many woodcutters, masons, farmers and guards you want",
+                "Jobs panel     set how many woodcutters, builders, masons, farmers and guards you want",
                 "U              upgrade the settlement   TAB speed   P pause   H help", "",
                 "Settlers need housing (huts) and eat 2 food each dawn. Starved settlers leave.",
                 "Reach Castle and survive until dawn to win.  Lose the hall and it's over.", "",

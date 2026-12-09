@@ -27,31 +27,31 @@ TIERS = [
 # ---- Buildings ---------------------------------------------------------------
 # key: hotkey number. tier: settlement tier needed to unlock.
 BUILDINGS = {
-    "hut":        dict(name="Hut",        key=1, size=(46, 40), cost=dict(wood=15),                     hp=150, tier=0, housing=3,
+    "hut":        dict(name="Hut",        key=1, build=8, size=(46, 40), cost=dict(wood=15),                     hp=150, tier=0, housing=3,
                        color=(150, 110, 70), desc="Houses 3 settlers"),
-    "farm":       dict(name="Farm",       key=2, size=(84, 60), cost=dict(wood=20),                     hp=120, tier=0, workers=2,
+    "farm":       dict(name="Farm",       key=2, build=10, size=(84, 60), cost=dict(wood=20),                     hp=120, tier=0, workers=2,
                        color=(170, 150, 60), desc="2 farmers grow food"),
-    "palisade":   dict(name="Palisade",   key=3, size=(28, 28), cost=dict(wood=4),                      hp=220, tier=0, wall=True,
+    "palisade":   dict(name="Palisade",   key=3, build=1.5, size=(28, 28), cost=dict(wood=4),                      hp=220, tier=0, wall=True,
                        color=(120, 85, 50), desc="Wooden wall. Drag to paint"),
-    "tower":      dict(name="Tower", key=4, size=(36, 36), cost=dict(wood=40, stone=20),           hp=320, tier=1,
+    "tower":      dict(name="Tower", key=4, build=16, size=(36, 36), cost=dict(wood=40, stone=20),           hp=320, tier=1,
                        color=(110, 100, 90), range=270, damage=14, rate=1.1, desc="Shoots raiders"),
-    "storehouse": dict(name="Storehouse", key=5, size=(56, 44), cost=dict(wood=40, stone=10),           hp=200, tier=1,
+    "storehouse": dict(name="Storehouse", key=5, build=12, size=(56, 44), cost=dict(wood=40, stone=10),           hp=200, tier=1,
                        color=(130, 95, 60), desc="Drop-off point for gatherers"),
-    "tavern":     dict(name="Tavern",     key=6, size=(60, 48), cost=dict(wood=70, stone=30, gold=10),  hp=200, tier=1,
+    "tavern":     dict(name="Tavern",     key=6, build=18, size=(60, 48), cost=dict(wood=70, stone=30, gold=10),  hp=200, tier=1,
                        color=(160, 80, 50), desc="Word spreads: settlers arrive faster"),
-    "barracks":   dict(name="Barracks",   key=7, size=(72, 50), cost=dict(wood=80, stone=40, gold=20),  hp=300, tier=2,
+    "barracks":   dict(name="Barracks",   key=7, build=22, size=(72, 50), cost=dict(wood=80, stone=40, gold=20),  hp=300, tier=2,
                        color=(120, 60, 60), desc="+4 guard slots, tougher guards"),
-    "market":     dict(name="Market",     key=8, size=(64, 50), cost=dict(wood=60, stone=30),           hp=200, tier=2,
+    "market":     dict(name="Market",     key=8, build=18, size=(64, 50), cost=dict(wood=60, stone=30),           hp=200, tier=2,
                        color=(180, 140, 40), desc="+1 gold per settler each dawn"),
-    "stonewall":  dict(name="Stone Wall", key=9, size=(28, 28), cost=dict(stone=6),                     hp=700, tier=3, wall=True,
+    "stonewall":  dict(name="Stone Wall", key=9, build=3, size=(28, 28), cost=dict(stone=6),                     hp=700, tier=3, wall=True,
                        color=(140, 140, 150), desc="Strong wall. Drag to paint"),
 }
 WALL_GRID = 28
 
 # ---- People ------------------------------------------------------------------
-JOBS = ("woodcutter", "mason", "farmer", "guard")
+JOBS = ("woodcutter", "builder", "mason", "farmer", "guard")
 JOB_COLORS = dict(idle=(220, 220, 200), woodcutter=(90, 170, 70), mason=(150, 150, 170),
-                  farmer=(230, 200, 80), guard=(70, 120, 220))
+                  farmer=(230, 200, 80), guard=(70, 120, 220), builder=(225, 130, 55))
 JOB_RESOURCE = dict(woodcutter="wood", mason="stone", farmer="food")
 GATHER_TIME = dict(wood=0.7, stone=0.9, food=0.6)   # seconds per unit
 CARRY = 5
@@ -66,6 +66,14 @@ BARRACKS_SLOTS = 4
 BARRACKS_BONUS = 1.5
 FOOD_PER_SETTLER = 2       # eaten each dawn
 TAX_PER_SETTLER = 1        # gold each dawn
+
+# Construction: placed buildings start as sites that builders (and the leader) work on.
+# Each building's "build" value is seconds of work for one builder.
+BUILDER_RATE = 1.0         # work-seconds per second per builder
+LEADER_BUILD_RATE = 1.5    # the leader builds a bit faster (hold SPACE next to a site)
+SITE_START_HP = 0.2        # a fresh site has this fraction of its finished hp
+REPAIR_RATE = 10           # hp per second a builder restores when no sites are waiting
+BUILD_REACH = 14           # how close (to the edge) a builder must stand to work
 
 LEADER_SPEED = 190
 LEADER_HP = 140

@@ -11,6 +11,7 @@ def bot(w):
     w.quota["farmer"] = min(2 * w.count("farm"), pop // 3)
     w.quota["mason"] = pop // 5 if w.tier >= 0 else 0
     w.quota["guard"] = min(w.guard_slots, pop // 3)
+    w.quota["builder"] = max(1, pop // 6)
     cx, cy = w.hall.x, w.hall.y
     import math
     n = len(w.buildings)
@@ -18,19 +19,20 @@ def bot(w):
         a = i * 2.4
         return cx + math.cos(a) * r, cy + math.sin(a) * r
     want = []
-    if w.pop >= w.housing - 1:
+    count = lambda k: w.count(k, sites=True)
+    if w.pop >= w.housing - 1 and count("hut") == w.count("hut"):
         want.append("hut")
-    if w.count("farm") < max(1, w.pop // 4):
+    if count("farm") < max(1, w.pop // 4):
         want.append("farm")
-    if w.tier >= 1 and w.count("tower") < 2 + 2 * w.tier:
+    if w.tier >= 1 and count("tower") < 2 + 2 * w.tier:
         want.append("tower")
-    if w.tier >= 1 and w.count("tavern") < 2:
+    if w.tier >= 1 and count("tavern") < 2:
         want.append("tavern")
-    if w.tier >= 1 and w.count("storehouse") < 1:
+    if w.tier >= 1 and count("storehouse") < 1:
         want.append("storehouse")
-    if w.tier >= 2 and w.count("barracks") < 1:
+    if w.tier >= 2 and count("barracks") < 1:
         want.append("barracks")
-    if w.tier >= 2 and w.count("market") < 1:
+    if w.tier >= 2 and count("market") < 1:
         want.append("market")
     for k in want:
         for i in range(60):

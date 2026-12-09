@@ -17,7 +17,7 @@ def rect_circle_dist(rect, x, y):
 
 
 class Building:
-    def __init__(self, kind, x, y, hp=None):
+    def __init__(self, kind, x, y, hp=None, site=False):
         spec = S.BUILDINGS.get(kind)
         self.kind = kind
         self.x, self.y = x, y
@@ -26,10 +26,20 @@ class Building:
         self.hp = self.max_hp
         self.cooldown = 0.0
         self.workers = []   # farm: assigned farmers
+        # construction: a site does nothing until builders finish it
+        self.work = spec.get("build", 0) if (spec and site) else 0
+        self.progress = 0.0
+        self.built = not self.work
+        if not self.built:
+            self.hp = self.max_hp * S.SITE_START_HP
 
     @property
     def rect(self):
         return (self.x - self.w / 2, self.y - self.h / 2, self.w, self.h)
+
+    @property
+    def build_frac(self):
+        return 1.0 if self.built else self.progress / self.work
 
     @property
     def is_wall(self):
@@ -62,6 +72,7 @@ class Settler:
         self.carry_res = None
         self.timer = 0.0
         self.target = None
+        self.retarget = 0.0
         self.hidden = False
         self.cooldown = 0.0
         self.wander = (x, y)
@@ -71,6 +82,72 @@ class Settler:
     @property
     def alive(self):
         return self.hp > 0
+
+
+class Builder:
+    """Job logic for settlers whose job is "builder".
+
+    Priority: finish construction sites (nearest first, spreading builders out),
+    then repair damaged buildings, otherwise help out by cutting wood."""
+
+    def __init__(self, world):
+        self.w = world
+
+    def pick_site(self, s):
+        w = self.w
+        sites = w.sites()
+        if not sites:
+            return None
+        crew = {}
+        for o in w.settlers:
+            if o is not s and o.job == "builder" and isinstance(o.target, Building):
+                crew[id(o.target)] = crew.get(id(o.target), 0) + 1
+        # nearest site, but a site that already has builders counts as further away
+        return min(sites, key=lambda b: dist(s.x, s.y, b.x, b.y) + 220 * crew.get(id(b), 0))
+
+    def pick_repair(self, s):
+        w = self.w
+        hurt = [b for b in w.buildings if b.built and b.hp < b.max_hp]
+        if not hurt:
+            return None
+        return min(hurt, key=lambda b: dist(s.x, s.y, b.x, b.y) * (b.hp / b.max_hp + 0.2))
+
+    def update(self, s, dt):
+        w = self.w
+        t = s.target if isinstance(s.target, Building) and s.target in w.buildings else None
+        if t is not None and t.built and t.hp >= t.max_hp:
+            t = None
+        s.retarget -= dt
+        # stick with an unfinished site once chosen; otherwise look again now and then
+        if (s.retarget <= 0 and (t is None or t.built)) or (t is None and isinstance(s.target, Building)):
+            s.retarget = 2.0
+            t = self.pick_site(s) or self.pick_repair(s)
+            if t is not None and s.carry:
+                # drop off any wood first
+                s.target, s.timer = None, -1
+                w.update_gatherer(s, "wood", dt)
+                return
+            s.target = t
+        if t is None:
+            w.update_gatherer(s, "wood", dt)
+            return
+        if rect_circle_dist(t.rect, s.x, s.y) > S.BUILD_REACH:
+            # walk to the side of the building nearest to us
+            r = t.rect
+            tx = max(r[0] - 6, min(s.x, r[0] + r[2] + 6))
+            ty = max(r[1] - 6, min(s.y, r[1] + r[3] + 6))
+            if tx == s.x and ty == s.y:
+                tx, ty = t.x, r[1] + r[3] + 6
+            w.move(s, tx, ty, S.SETTLER_SPEED, dt)
+            return
+        if not t.built:
+            w.add_build_work(t, S.BUILDER_RATE * dt)
+            s.timer += dt
+            if s.timer >= 0.6:
+                s.timer = 0
+                w.fx("hammer", x=s.x, y=s.y - 8, ttl=0.2)
+        else:
+            t.hp = min(t.max_hp, t.hp + S.REPAIR_RATE * dt)
 
 
 class Leader:
@@ -118,7 +195,8 @@ class World:
         self.leader = Leader(cx, cy + 90)
         self.res = dict(S.START_RESOURCES)
         self.tier = 0
-        self.quota = dict(woodcutter=1, mason=0, farmer=0, guard=0)
+        self.quota = dict(woodcutter=1, builder=1, mason=0, farmer=0, guard=0)
+        self.builders = Builder(self)
         self.time = 0.0
         self.phase = "day"
         self.phase_t = 0.0
@@ -174,8 +252,12 @@ class World:
     def radius(self):
         return self.tier_spec["radius"]
 
-    def count(self, kind):
-        return sum(1 for b in self.buildings if b.kind == kind)
+    def count(self, kind, sites=False):
+        """Finished buildings of a kind (pass sites=True to include ones still being built)."""
+        return sum(1 for b in self.buildings if b.kind == kind and (b.built or sites))
+
+    def sites(self):
+        return [b for b in self.buildings if not b.built]
 
     @property
     def housing(self):
@@ -197,7 +279,7 @@ class World:
             self.res[k] -= v
 
     def dropoffs(self):
-        return [b for b in self.buildings if b.kind in ("hall", "storehouse")]
+        return [b for b in self.buildings if b.kind in ("hall", "storehouse") and b.built]
 
     def nearest_dropoff(self, x, y):
         return min(self.dropoffs(), key=lambda b: dist(x, y, b.x, b.y))
@@ -252,18 +334,37 @@ class World:
         if err:
             return err
         self.pay(S.BUILDINGS[kind]["cost"])
-        self.buildings.append(Building(kind, x, y))
+        self.buildings.append(Building(kind, x, y, site=True))
         self.fx("puff", x=x, y=y)
-        if kind == "hut":
-            self.say("A hut goes up. Room for 3 more settlers.")
         return None
+
+    def add_build_work(self, b, amount):
+        """Push a construction site forward; finishes it when the work is done."""
+        if b.built:
+            return
+        step = min(amount, b.work - b.progress)
+        b.progress += step
+        b.hp = min(b.max_hp, b.hp + b.max_hp * (1 - S.SITE_START_HP) * step / b.work)
+        if b.progress >= b.work - 1e-6:
+            self.finish_building(b)
+
+    def finish_building(self, b):
+        b.built = True
+        b.progress = b.work
+        self.fx("puff", x=b.x, y=b.y)
+        spec = S.BUILDINGS[b.kind]
+        if b.kind == "hut":
+            self.say("A hut is finished. Room for 3 more settlers.")
+        elif not spec.get("wall"):
+            self.say(f"The {spec['name'].lower()} is finished.", "good")
 
     def demolish(self, b):
         if b is self.hall or b not in self.buildings:
             return
         cost = S.BUILDINGS[b.kind]["cost"]
         for k, v in cost.items():
-            self.res[k] += v // 2
+            # cancelling an unfinished site gives everything back
+            self.res[k] += v if not b.built else v // 2
         self.remove_building(b)
 
     def remove_building(self, b):
@@ -385,6 +486,8 @@ class World:
                 return
         if s.job == "guard":
             self.update_guard(s, dt)
+        elif s.job == "builder":
+            self.builders.update(s, dt)
         elif s.job in ("woodcutter", "mason"):
             self.update_gatherer(s, S.JOB_RESOURCE[s.job], dt)
         elif s.job == "farmer":
@@ -440,7 +543,7 @@ class World:
         farm = s.target if isinstance(s.target, Building) and s.target in self.buildings else None
         if farm is None:
             for b in self.buildings:
-                if b.kind == "farm" and len(b.workers) < 2:
+                if b.kind == "farm" and b.built and len(b.workers) < 2:
                     b.workers.append(s)
                     farm = s.target = b
                     break
@@ -587,6 +690,18 @@ class World:
             L.cooldown = S.LEADER_COOLDOWN
             self.hit_enemy(foe, S.LEADER_DAMAGE, L.x, L.y)
         elif act and not foe:
+            site = None
+            for b in self.sites():
+                if rect_circle_dist(b.rect, L.x, L.y) < 30:
+                    site = b
+                    break
+            if site:
+                self.add_build_work(site, S.LEADER_BUILD_RATE * dt)
+                L.gather_t += dt
+                if L.gather_t >= 0.5:
+                    L.gather_t = 0
+                    self.fx("hammer", x=L.x, y=L.y - 10, ttl=0.2)
+                return
             node = None
             bd = 46
             for nd in self.nodes:
@@ -659,7 +774,7 @@ class World:
     # ------------------------------------------------------------ towers
     def update_towers(self, dt):
         for b in self.buildings:
-            if b.kind != "tower":
+            if b.kind != "tower" or not b.built:
                 continue
             b.cooldown = max(0, b.cooldown - dt)
             if b.cooldown > 0:

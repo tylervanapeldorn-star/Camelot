@@ -64,6 +64,7 @@ class Camp:
         self.built = True                 # a war post starts as a site
         self.progress, self.work = 0.0, float(S.CAMP_POST_WORK)
         self.spots = 0                    # next lot on the camp's plan
+        self.renovate_at = 0.0            # game time of its next look at moving a building
         self.land = float(S.CAMP_LEVELS[level]["radius"])   # how far its border reaches now (grows toward the level's size)
         self.wild_r = self.land           # land out to here has had its wilds scattered
         self.hungry = 0                   # dawns in a row the band went short of food
@@ -948,8 +949,54 @@ class Rivals:
         for k, v in cost.items():
             c.stock[k] -= v
 
+    # ------------------------------------------------------------ moving towers out as the land grows
+    def finish_moves(self, c):
+        for b in list(c.buildings):
+            new = getattr(b, "moving_to", None)
+            if new is None:
+                continue
+            if new not in c.buildings:
+                b.moving_to = None               # the new one was burned: keep the old
+            elif new.built:
+                c.buildings.remove(b)
+                for k, v in S.CAMP_BUILDINGS[b.kind]["cost"].items():
+                    c.stock[k] = c.stock.get(k, 0) + v // 2
+                self.w.fx("puff", x=b.x, y=b.y)
+
+    def renovate(self, c):
+        """A tower left deep inside after the land grew is torn down and raised again out at the edge."""
+        w = self.w
+        if c.is_post or c.is_hamlet or w.time < c.renovate_at or any(getattr(b, "moving_to", None) for b in c.buildings):
+            return False
+        c.renovate_at = w.time + S.CAMP_RENOVATE_EVERY
+        cost = S.CAMP_BUILDINGS["tower"]["cost"]
+        if not self.can_pay(c, cost):
+            return False
+        inner = [b for b in c.buildings if b.kind == "tower" and b.built and dist(b.x, b.y, c.x, c.y) < c.radius * S.CAMP_TOWER_IN]
+        if not inner:
+            return False
+        old = min(inner, key=lambda b: dist(b.x, b.y, c.x, c.y))
+        a0 = math.atan2(old.y - c.y, old.x - c.x)
+        w_, h_ = S.CAMP_BUILDINGS["tower"]["size"]
+        r = c.radius * 0.8
+        for da in (0, 0.25, -0.25, 0.5, -0.5, 0.8, -0.8):
+            x, y = c.x + math.cos(a0 + da) * r, c.y + math.sin(a0 + da) * r
+            if all(abs(x - b.x) > (w_ + b.w) / 2 + 8 or abs(y - b.y) > (h_ + b.h) / 2 + 8 for b in c.buildings if b.kind != "palisade") \
+                    and all(dist(x, y, b.x, b.y) > 30 for b in c.buildings if b.kind == "tower"):
+                nb = CampBuilding("tower", x, y)
+                nb.home = c
+                self.clear_ground(x, y, max(nb.w, nb.h) / 2 + 4)
+                c.buildings.append(nb)
+                old.moving_to = nb
+                self.pay(c, cost)
+                w.stats["camp_moves"] = w.stats.get("camp_moves", 0) + 1
+                w.say(f"{cap(c.name)} are tearing down an old watchtower and raising it again at their new border.", "info")
+                return True
+        return False
+
     def plan(self, c):
         """Like your steward: place the next building, then grow the great tent, then raise a war post."""
+        self.finish_moves(c)
         if c.want_post and self.can_pay(c, S.CAMP_POST_COST):
             c.want_post = False
             if self.found_post(c):
@@ -965,6 +1012,8 @@ class Rivals:
             cost = S.CAMP_BUILDINGS[nxt]["cost"]
             if self.can_pay(c, cost) and self.place(c, nxt):
                 self.pay(c, cost)
+            return
+        if self.renovate(c):
             return
         for h in c.hamlets(built=True):     # the main camp is done for now: grow the hamlets
             k = self.hamlet_build(h)

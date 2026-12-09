@@ -888,6 +888,14 @@ class World:
         b.progress = b.work
         self.fx("puff", x=b.x, y=b.y)
         spec = S.BUILDINGS[b.kind]
+        old = next((o for o in self.buildings if getattr(o, "moving_to", None) is b), None)
+        if old is not None:                          # a move: the old building comes down now
+            self.demolish(old)
+            self.stats["moved"] = self.stats.get("moved", 0) + 1
+            self.say(f"The new {spec['name'].lower()} is up and the old one has been torn down (half its cost back).", "good")
+            if b.kind in ("hut", "palace"):
+                self.update_homes()
+            return
         if b.kind == "hut":
             self.say("A hut is finished. Room for 3 more settlers.")
         elif not spec.get("wall"):
@@ -905,6 +913,9 @@ class World:
     def remove_building(self, b):
         if b in self.buildings:
             self.buildings.remove(b)
+        for o in self.buildings:                     # a move whose new site is gone is called off
+            if getattr(o, "moving_to", None) is b:
+                o.moving_to = None
         for s in self.settlers:
             if s.target is b:
                 s.target = None

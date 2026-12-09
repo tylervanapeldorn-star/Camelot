@@ -647,3 +647,15 @@ HERO_TOWN_TEXT = dict(fight="fighters +{:.0%} dmg", tower="towers +{:.0%} dmg", 
                       build="building +{:.0%}", gather="gathering +{:.0%}", farm="farms +{:.0%}", mood="+{:.0f} mood for all",
                       arrive="arrivals +{:.0%} faster", gold="+{:.0%} dawn gold", xp="job xp +{:.0%}",
                       heal="healing +{:.0%}", research="research +{:.0%}", trade="trade prices +{:.0%}")
+
+# ---------------------------------------------------------------- rebuilding in better places
+# The steward tears down buildings it put in poor spots (off the town plan because the plan's lots
+# were full, or towers left deep inside after the border grew) and rebuilds them on a free planned lot.
+# The new one goes up first; the old one comes down (half refunded) once it's finished.
+RENOVATE_EVERY = 40.0      # seconds between the steward's reviews
+RENOVATE_FROM_TIER = 1     # from Township
+RENOVATE_GAIN = 60         # the new lot must be at least this much closer to the hall (or fix a tower)
+RENOVATE_TOWER_IN = 0.6    # a tower closer to the hall than this share of the border radius is moved out
+# Rival bands do the same with their towers once their land has grown past them.
+CAMP_RENOVATE_EVERY = 60.0
+CAMP_TOWER_IN = 0.55       # a camp tower inside this share of its land's radius is moved out to the edge

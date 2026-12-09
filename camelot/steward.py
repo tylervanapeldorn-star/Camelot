@@ -25,6 +25,7 @@ class Steward:
         self.jobs_t = 0.0
         self.build_t = 2.0
         self.war_t = 5.0
+        self.renovate_t = S.RENOVATE_EVERY
         self.reason = ""           # why the last building was ordered (for UI/debug)
 
     def update(self, dt):
@@ -37,6 +38,10 @@ class Steward:
             self.build_t = S.STEWARD_BUILD_EVERY
             self.plan_build()
             self.plan_trade()
+        self.renovate_t -= dt
+        if self.auto_build and self.renovate_t <= 0:
+            self.renovate_t = S.RENOVATE_EVERY
+            self.plan_renovate()
         self.war_t -= dt
         if self.auto_jobs and self.war_t <= 0:
             self.war_t = 2.0
@@ -270,8 +275,62 @@ class Steward:
                 continue
             spot = self.find_spot(kind, want[2] if len(want) > 2 else None)
             if spot and w.build(kind, *spot) is None:
+                w.buildings[-1].by_steward = True
                 self.reason = f"{spec['name']}: {why}"
                 w.say(f"Your steward orders {'an' if spec['name'][0] in 'AEIOU' else 'a'} {spec['name'].lower()} ({why}).", "info")
+                return
+
+    # ------------------------------------------------------------ rebuilding in better places
+    def misplaced(self, b):
+        """Why one of the steward's own buildings would be better somewhere else, and where; or None."""
+        w = self.w
+        hx, hy = w.hall.x, w.hall.y
+        d = math.hypot(b.x - hx, b.y - hy)
+        if d > w.radius:                             # out in an outpost's ring: that's on purpose
+            return None
+        lots = self.plan_lots(b.kind)
+        if any(abs(b.x - x) < 3 and abs(b.y - y) < 3 for x, y in lots):
+            return None                              # already on the plan
+        if b.kind == "tower":
+            if d >= w.radius * S.RENOVATE_TOWER_IN:
+                return None
+            why = "out to the border, which has grown past it"
+        else:
+            why = "onto the town plan, nearer the streets"
+        for x, y in lots:
+            if w.placement_error(b.kind, x, y) is None:
+                if b.kind != "tower" and math.hypot(x - hx, y - hy) > d - S.RENOVATE_GAIN:
+                    return None                      # the free lots are no better
+                return why, (x, y)
+        return None
+
+    def plan_renovate(self):
+        """Tear down a badly placed building and rebuild it on the plan, when there's peace, room and spare goods."""
+        w = self.w
+        if w.tier < S.RENOVATE_FROM_TIER or self.raid_soon() or w.raiders():
+            return
+        if any(getattr(b, "moving_to", None) is not None for b in w.buildings):
+            return                                   # one move at a time
+        if len(w.sites()) >= S.STEWARD_MAX_SITES:
+            return
+        keep = self.keep()
+        for b in w.buildings:
+            if not getattr(b, "by_steward", False) or not b.built or b.level > 1 or b.kind not in S.PLAN_ZONE \
+                    or S.BUILDINGS[b.kind].get("unique") or b.kind == "mine":
+                continue
+            cost = w.build_cost(b.kind)
+            if any(w.res[k] < v + keep.get(k, 0) for k, v in cost.items()):
+                continue
+            m = self.misplaced(b)
+            if not m:
+                continue
+            why, spot = m
+            if w.build(b.kind, *spot) is None:
+                site = w.buildings[-1]
+                site.by_steward = True
+                b.moving_to = site
+                name = S.BUILDINGS[b.kind]["name"].lower()
+                w.say(f"Your steward is moving the {name} {why}. The old one comes down when the new one is up.", "info")
                 return
 
     def keep(self):

@@ -97,6 +97,8 @@ def main():
     lv = sorted(((k[1], k[0], s.name, j) for s in w.settlers for j, k in s.skills.items()), reverse=True)
     print("skills: top", [f"{n} {j} lvl{l}{'*' * st}" for st, l, n, j in lv[:6]],
           "masters", sum(1 for x in lv if x[0] or x[1] >= S.SKILL_MAX), "stars", sum(x[0] for x in lv))
+    from collections import Counter
+    print("walls:", dict(Counter(b.kind for b in w.buildings if b.is_wall and b.built)))
     print("RESULT:", w.state, "day", w.day, "tier", S.TIERS[w.tier]["name"], "stats", w.stats,
           "techs", len(w.tech.done))
 

@@ -32,7 +32,7 @@ BUILDINGS = {
                        color=(150, 110, 70), desc="Houses 3 settlers"),
     "farm":       dict(name="Farm",       key="2", build=10, size=(84, 60), cost=dict(wood=20),                     hp=120, tier=0, workers=2,
                        color=(170, 150, 60), desc="2 farmers grow food"),
-    "palisade":   dict(name="Palisade",   key="3", build=1.5, size=(28, 28), cost=dict(wood=4),                      hp=220, tier=0, wall=True,
+    "palisade":   dict(name="Palisade",   key="3", build=1.5, size=(28, 28), cost=dict(wood=3),                      hp=220, tier=0, wall=True,
                        color=(120, 85, 50), desc="Wooden wall. Drag to paint"),
     "tower":      dict(name="Tower", key="4", build=16, size=(36, 36), cost=dict(wood=40, stone=20),           hp=320, tier=1,
                        color=(110, 100, 90), range=270, damage=14, rate=1.1, desc="Shoots raiders"),
@@ -75,6 +75,13 @@ BUILDINGS = {
     "chapel":     dict(name="Chapel",     key="C", build=24, size=(54, 62), cost=dict(wood=80, stone=120, gold=60, bricks=20), hp=300, tier=3,
                        color=(200, 195, 175), desc="+2 healer slots. Healers mend the wounded"),
     # ---- more defences (no hotkey: pick them in the Build menu's Military tab)
+    # ---- walled kingdoms: gates in the walls, a moat outside them, drawbridges over the moat
+    "gate":       dict(name="Gate",       key="", build=6, size=(28, 28), cost=dict(wood=12, stone=6),           hp=900, tier=1, wall=True, gate=True,
+                       color=(110, 80, 50), desc="A door in your wall: your people walk through, raiders have to break it. Put it in a wall"),
+    "moat":       dict(name="Moat",       key="", build=2.5, size=(28, 28), cost=dict(stone=1),                  hp=9999, tier=2, wall=True, ground=True, moat=True,
+                       color=(60, 110, 150), desc="Water ditch: raiders wade it at a crawl under your towers' fire. Your people cross at drawbridges. Drag to paint"),
+    "drawbridge": dict(name="Drawbridge", key="", build=8, size=(28, 28), cost=dict(wood=16, planks=3),          hp=1000, tier=2, wall=True, bridge=True,
+                       color=(140, 100, 60), desc="Crosses a moat. Raised by itself when raiders come near, and then it bars the way like a gate"),
     "spikes":     dict(name="Spike Pit",  key="", build=2, size=(22, 22), cost=dict(wood=6),                     hp=60, tier=1, wall=True, ground=True,
                        color=(110, 90, 60), damage=12, desc="Sharpened stakes: hurt and slow raiders who cross them. Drag to paint. Wears down; builders mend it"),
     "belltower":  dict(name="Bell Tower", key="", build=18, size=(30, 30), cost=dict(wood=60, stone=40, iron=6),   hp=260, tier=2,
@@ -659,3 +666,17 @@ RENOVATE_TOWER_IN = 0.6    # a tower closer to the hall than this share of the b
 # Rival bands do the same with their towers once their land has grown past them.
 CAMP_RENOVATE_EVERY = 60.0
 CAMP_TOWER_IN = 0.55       # a camp tower inside this share of its land's radius is moved out to the edge
+
+# ---------------------------------------------------------------- walled kingdoms
+# From Village the steward rings the town with a palisade and gates on the four main streets; from Town it digs
+# a moat outside the wall with drawbridges on the streets; from Stronghold it rebuilds the palisade in stone.
+# The ring stays where it is as the border grows past it: the old town sits inside, an outer town grows round it.
+WALL_RING = 414            # the wall's radius round the hall (the Village border less room for the moat)
+MOAT_RING = 444            # the moat's
+WALLS_FROM_TIER = 2
+MOAT_FROM_TIER = 3
+STONE_FROM_TIER = 4
+WALL_BATCH = 8             # wall sites the steward keeps going at once
+WALL_GATE_W = 15           # ring cells this close to a main street's middle (or a diagonal) are gates (drawbridges on the moat)
+MOAT_SLOW = 0.3            # raiders wading a moat move at this share of their speed
+BRIDGE_RAISE = 320         # drawbridges go up when raiders come this close

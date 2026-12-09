@@ -54,8 +54,16 @@ class Building:
 
     @property
     def ground(self):
-        """Lies flat (spike pits): nobody is blocked by it."""
+        """Lies flat (spike pits, moats, a lowered drawbridge): nobody is blocked by it."""
+        if self.kind == "drawbridge":
+            return not getattr(self, "raised", False)
         return bool(S.BUILDINGS.get(self.kind, {}).get("ground"))
+
+    @property
+    def passable(self):
+        """Your people walk through it (gates, drawbridges) on their way in and out."""
+        spec = S.BUILDINGS.get(self.kind, {})
+        return bool(spec.get("gate") or spec.get("bridge"))
 
 
 class Node:
@@ -1356,17 +1364,23 @@ class World:
     PATH_CELL = 20
 
     def blocked_cells(self):
-        """Grid cells that buildings (not walls or pits) stand on, rebuilt when the town changes."""
+        """Grid cells that buildings, walls and moats stand on (not gates, drawbridges or pits), rebuilt when the town changes."""
         if getattr(self, "_cells", None) is None or self.time >= self._cells_t or len(self.buildings) != self._cells_n:
             c, cells = self.PATH_CELL, set()
+            moat = set()
             for b in self.buildings:
-                if b.ground or b.is_wall:
+                spec = S.BUILDINGS.get(b.kind, {})
+                if spec.get("moat") and b.built:
+                    moat.add((round(b.x / S.WALL_GRID), round(b.y / S.WALL_GRID)))
+                if b.passable or (b.ground and not spec.get("moat")):
                     continue
-                for cx in range(int((b.x - b.w / 2 - 7) // c), int((b.x + b.w / 2 + 7) // c) + 1):
-                    for cy in range(int((b.y - b.h / 2 - 7) // c), int((b.y + b.h / 2 + 7) // c) + 1):
+                m = 1 if b.is_wall else 7                 # walls: only what they cover, so a gate between two stays open
+                for cx in range(int((b.x - b.w / 2 - m) // c), int((b.x + b.w / 2 + m) // c) + 1):
+                    for cy in range(int((b.y - b.h / 2 - m) // c), int((b.y + b.h / 2 + m) // c) + 1):
                         px, py = (cx + 0.5) * c, (cy + 0.5) * c
-                        if abs(px - b.x) < b.w / 2 + 7 and abs(py - b.y) < b.h / 2 + 7:
+                        if abs(px - b.x) < b.w / 2 + m and abs(py - b.y) < b.h / 2 + m:
                             cells.add((cx, cy))
+            self._moat = moat
             new = cells != getattr(self, "_cells", None)
             self._cells, self._cells_t, self._cells_n = cells, self.time + 1.0, len(self.buildings)
             if new:
@@ -2120,14 +2134,19 @@ class World:
         tx, ty = (t.x, t.y)
         dx, dy = tx - e.x, ty - e.y
         L = math.hypot(dx, dy) or 1
-        step = e.speed * dt * (S.SPIKE_SLOW if getattr(e, "slow_t", 0) > 0 else 1.0)
+        step = e.speed * dt * (S.SPIKE_SLOW if getattr(e, "slow_t", 0) > 0 else 1.0) * (S.MOAT_SLOW if self.in_moat(e.x, e.y) else 1.0)
         nx, ny = e.x + dx / L * step, e.y + dy / L * step
         blocker = self.blocking(nx, ny, e.radius)
         if blocker is None:
             e.x, e.y = nx, ny
             e.walked += step
             return
-        # slide along walls if possible, otherwise chew through the blocker
+        if blocker.is_wall and blocker is not t:     # a wall, gate or raised drawbridge: break through it
+            if e.cooldown <= 0:
+                e.cooldown = spec["cooldown"]
+                self.damage_friendly(blocker, e.damage)
+            return
+        # slide round buildings if possible, otherwise chew through the blocker
         for ax, ay in ((e.x + dx / L * step, e.y), (e.x, e.y + dy / L * step)):
             if self.blocking(ax, ay, e.radius) is None:
                 e.x, e.y = ax, ay
@@ -2204,11 +2223,33 @@ class World:
         self.fx("puff", x=L.x, y=L.y)
         return None
 
-    def blocking(self, x, y, radius):
+    def blocking(self, x, y, radius, friend=False):
+        """The building in the way of something this size here. friend: your hero, who uses his own walls' gates."""
         for b in self.buildings:
-            if rect_circle_dist(b.rect, x, y) < radius - 1 and not b.ground:
+            if rect_circle_dist(b.rect, x, y) < radius - 1 and not b.ground and not (friend and b.is_wall):
                 return b
         return None
+
+    def in_moat(self, x, y):
+        self.blocked_cells()
+        return (round(x / S.WALL_GRID), round(y / S.WALL_GRID)) in getattr(self, "_moat", ())
+
+    def update_bridges(self, dt):
+        """Drawbridges go up when raiders come near and down again when they're gone."""
+        self.bridge_t = getattr(self, "bridge_t", 0.0) - dt
+        if self.bridge_t > 0:
+            return
+        self.bridge_t = 0.5
+        raised = 0
+        for b in self.buildings:
+            if b.kind != "drawbridge" or not b.built:
+                continue
+            up = any(e.role in ("raid", "loot") and dist(e.x, e.y, b.x, b.y) < S.BRIDGE_RAISE for e in self.enemies)
+            if up and not getattr(b, "raised", False):
+                raised += 1
+            b.raised = up
+        if raised:
+            self.say("Raiders near: the drawbridges are up!", "bad")
 
     def target_ok(self, t):
         if t is None:
@@ -2433,13 +2474,13 @@ class World:
             L.facing = math.atan2(dy, dx)
             sp = S.LEADER_SPEED * (1 + S.HERO_SPEED_PER * (L.level - 1)) * (1 + self.hb.get(("me", "speed"), 0.0))
             nx, ny = L.x + dx / n * sp * dt, L.y + dy / n * sp * dt
-            if self.blocking(L.x, L.y, 9) is not None:
+            if self.blocking(L.x, L.y, 9, True) is not None:
                 self.unstick(L)            # something got built on top of us
-            elif self.blocking(nx, ny, 9) is None:
+            elif self.blocking(nx, ny, 9, True) is None:
                 L.x, L.y = nx, ny
-            elif self.blocking(nx, L.y, 9) is None:
+            elif self.blocking(nx, L.y, 9, True) is None:
                 L.x = nx
-            elif self.blocking(L.x, ny, 9) is None:
+            elif self.blocking(L.x, ny, 9, True) is None:
                 L.y = ny
             L.x = max(10, min(S.WORLD_W - 10, L.x))
             L.y = max(10, min(S.WORLD_H - 10, L.y))
@@ -2741,6 +2782,7 @@ class World:
             self.call_off("A warband is coming! Your fighters hurry home.")
         self.society.update(dt)
         self.watchdog(dt)
+        self.update_bridges(dt)
         self.cozy_t -= dt
         if self.cozy_t <= 0:
             self.cozy_t = 1.0

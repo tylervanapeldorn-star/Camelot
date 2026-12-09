@@ -90,7 +90,7 @@ SPEEDS = [1, 2, 4, 8]
 BUILD_GROUPS = [("Homes & town", ["hut", "tavern", "market", "school", "chapel", "garden", "well", "statue", "palace"]),
                 ("Food", ["farm", "lodge", "bakery", "pasture", "brewery"]),
                 ("Industry", ["storehouse", "mine", "sawmill", "brickworks", "weavery", "workshop", "scoutcamp", "outpost"]),
-                ("Military", ["palisade", "stonewall", "spikes", "tower", "belltower", "catapult", "barracks", "range", "forge", "fletchery",
+                ("Military", ["palisade", "stonewall", "gate", "moat", "drawbridge", "spikes", "tower", "belltower", "catapult", "barracks", "range", "forge", "fletchery",
                               "weaponsmith", "armorsmith"])]
 for _k in S.BUILDINGS:                    # anything new lands in Industry
     if not any(_k in g[1] for g in BUILD_GROUPS):
@@ -498,6 +498,25 @@ class Game:
                 pygame.draw.rect(scr, (225, 195, 130), r, 1)
                 self.bar(sx - 20, r.top - 8, 40, b.build_frac, (240, 200, 80))
                 continue
+            elif b.kind == "moat":
+                pygame.draw.rect(scr, (55, 105, 145), r)
+                pygame.draw.line(scr, (120, 170, 200), (r.left + 5, sy - 3), (r.left + 13, sy - 3), 1)
+                pygame.draw.line(scr, (120, 170, 200), (r.right - 13, sy + 5), (r.right - 5, sy + 5), 1)
+            elif b.kind == "drawbridge":
+                pygame.draw.rect(scr, (55, 105, 145), r)
+                if getattr(b, "raised", False):           # up: just its chains and the dark gap below
+                    pygame.draw.rect(scr, (90, 60, 35), r.inflate(-4, -18))
+                    pygame.draw.line(scr, (60, 60, 65), r.topleft, (sx, sy), 1)
+                    pygame.draw.line(scr, (60, 60, 65), r.topright, (sx, sy), 1)
+                else:
+                    pygame.draw.rect(scr, (150, 110, 65), r.inflate(-2, -2))
+                    for i in range(r.left + 4, r.right - 2, 6):
+                        pygame.draw.line(scr, (100, 70, 40), (i, r.top + 1), (i, r.bottom - 2), 1)
+            elif b.kind == "gate":
+                pygame.draw.rect(scr, (120, 115, 110) if w.tier >= S.STONE_FROM_TIER else (110, 80, 50), r)
+                pygame.draw.rect(scr, (30, 25, 20), r, 2)
+                pygame.draw.rect(scr, (70, 45, 25), (sx - 7, sy - 6, 14, 14))
+                pygame.draw.circle(scr, (70, 45, 25), (sx, sy - 6), 7)
             else:
                 spec = S.BUILDINGS[b.kind]
                 pygame.draw.rect(scr, spec["color"], r)

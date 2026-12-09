@@ -26,6 +26,8 @@ class Steward:
         self.build_t = 2.0
         self.war_t = 5.0
         self.renovate_t = S.RENOVATE_EVERY
+        self.wall_t = 3.0
+        self.rings = {}            # radius -> [(x, y, on_street)] snapped wall-grid cells round the hall
         self.reason = ""           # why the last building was ordered (for UI/debug)
 
     def update(self, dt):
@@ -38,6 +40,10 @@ class Steward:
             self.build_t = S.STEWARD_BUILD_EVERY
             self.plan_build()
             self.plan_trade()
+        self.wall_t -= dt
+        if self.auto_build and self.wall_t <= 0:
+            self.wall_t = S.STEWARD_BUILD_EVERY
+            self.plan_walls()
         self.renovate_t -= dt
         if self.auto_build and self.renovate_t <= 0:
             self.renovate_t = S.RENOVATE_EVERY
@@ -266,7 +272,7 @@ class Steward:
 
     def plan_build(self):
         w = self.w
-        if len(w.sites()) >= S.STEWARD_MAX_SITES:
+        if sum(1 for b in w.sites() if not b.is_wall) >= S.STEWARD_MAX_SITES:
             return
         for want in self.wants():
             kind, why = want[0], want[1]
@@ -279,6 +285,90 @@ class Steward:
                 self.reason = f"{spec['name']}: {why}"
                 w.say(f"Your steward orders {'an' if spec['name'][0] in 'AEIOU' else 'a'} {spec['name'].lower()} ({why}).", "info")
                 return
+
+    # ------------------------------------------------------------ walled kingdoms
+    def ring(self, r):
+        """Snapped wall-grid cells round the hall at radius r, each with whether a main street runs through it."""
+        if r not in self.rings:
+            w, g = self.w, S.WALL_GRID
+            hx, hy = w.hall.x, w.hall.y
+            seen, out = set(), []
+            n = int(math.tau * r / 9)
+            for i in range(n):
+                a = i * math.tau / n
+                x, y = round((hx + math.cos(a) * r) / g) * g, round((hy + math.sin(a) * r) / g) * g
+                if (x, y) in seen:
+                    continue
+                seen.add((x, y))
+                dx, dy = abs(x - hx), abs(y - hy)       # gates on the four main streets and the four diagonals
+                out.append((x, y, dx < S.WALL_GATE_W or dy < S.WALL_GATE_W or abs(dx - dy) < S.WALL_GATE_W * 1.1))
+            self.rings[r] = out
+        return self.rings[r]
+
+    def ring_done(self, r):
+        """Share of the ring's cells that hold a finished wall, gate, moat or drawbridge."""
+        have = {(b.x, b.y) for b in self.w.buildings if b.is_wall and b.built}
+        cells = self.ring(r)
+        return sum(1 for x, y, _ in cells if (x, y) in have) / max(1, len(cells))
+
+    def clear_for_wall(self, x, y):
+        """Spike pits and trees in the wall's way are cleared (pits refunded)."""
+        w, g = self.w, S.WALL_GRID / 2 + 2
+        for b in list(w.buildings):
+            if b.kind == "spikes" and abs(b.x - x) < g + b.w / 2 and abs(b.y - y) < g + b.h / 2:
+                w.demolish(b)
+        gone = [n for n in w.nodes if abs(n.x - x) < g + n.radius and abs(n.y - y) < g + n.radius]
+        for n in gone:
+            n.amount = 0
+            w.nodes.remove(n)
+
+    def plan_walls(self):
+        """Ring the town: palisade and gates from Village, a moat and drawbridges from Town, stone from Stronghold."""
+        w = self.w
+        if w.tier < S.WALLS_FROM_TIER or self.raid_soon():
+            return
+        busy = sum(1 for b in w.sites() if b.is_wall)
+        room = S.WALL_BATCH - busy
+        if room <= 0:
+            return
+        keep = self.keep(with_up=False)            # the wall comes before saving for the next hall
+        full = self.keep()                         # stone walls only come out of what's left after saving for the hall
+        spare = lambda cost, k2=keep: all(w.res[k] >= v + k2.get(k, 0) for k, v in cost.items())
+        at = {(b.x, b.y): b for b in w.buildings if b.is_wall}
+        jobs = []
+        for x, y, street in self.ring(S.WALL_RING):
+            b = at.get((x, y))
+            if b is None:
+                kind = "gate" if street else ("stonewall" if w.tier >= S.STONE_FROM_TIER else "palisade")
+                jobs.append((kind, x, y, None))
+            elif w.tier >= S.STONE_FROM_TIER and b.kind == "palisade" and b.built:
+                jobs.append(("stonewall", x, y, b))
+        if w.tier >= S.MOAT_FROM_TIER and self.ring_done(S.WALL_RING) >= 0.85:
+            for x, y, street in self.ring(S.MOAT_RING):
+                if (x, y) not in at:
+                    jobs.append(("drawbridge" if street else "moat", x, y, None))
+        jobs.sort(key=lambda j: (j[0] not in ("gate", "drawbridge"), j[3] is not None))   # gates first, swaps last
+        placed = 0
+        for kind, x, y, old in jobs:
+            if placed >= room:
+                break
+            cost = w.build_cost(kind)
+            if S.BUILDINGS[kind]["tier"] > w.tier or not spare(cost, full if kind == "stonewall" else keep):
+                continue
+            if old is not None:
+                w.demolish(old)                     # the palisade comes down, stone goes up in its place
+            else:
+                self.clear_for_wall(x, y)
+            if w.build(kind, x, y) is None:
+                w.buildings[-1].by_steward = True
+                placed += 1
+        if placed and not getattr(self, "walls_said", {}).get((w.tier >= S.MOAT_FROM_TIER, w.tier >= S.STONE_FROM_TIER)):
+            self.walls_said = getattr(self, "walls_said", {})
+            self.walls_said[(w.tier >= S.MOAT_FROM_TIER, w.tier >= S.STONE_FROM_TIER)] = True
+            what = "rebuilding the town wall in stone" if w.tier >= S.STONE_FROM_TIER else \
+                ("digging a moat round the town wall, with drawbridges on the streets" if w.tier >= S.MOAT_FROM_TIER
+                 else "raising a wall round the town, with gates on the main streets")
+            w.say(f"Your steward is {what}.", "info")
 
     # ------------------------------------------------------------ rebuilding in better places
     def misplaced(self, b):
@@ -311,7 +401,7 @@ class Steward:
             return
         if any(getattr(b, "moving_to", None) is not None for b in w.buildings):
             return                                   # one move at a time
-        if len(w.sites()) >= S.STEWARD_MAX_SITES:
+        if sum(1 for b in w.sites() if not b.is_wall) >= S.STEWARD_MAX_SITES:
             return
         keep = self.keep()
         for b in w.buildings:
@@ -333,7 +423,7 @@ class Steward:
                 w.say(f"Your steward is moving the {name} {why}. The old one comes down when the new one is up.", "info")
                 return
 
-    def keep(self):
+    def keep(self, with_up=True):
         """How much of each good to hold on to before selling the rest."""
         w = self.w
         need = dict(wood=150, stone=80, food=max(2, w.upkeep) * 4, gold=20,
@@ -346,7 +436,7 @@ class Steward:
             need["cloth"] += 4
         if w.count("weaponsmith") or w.count("armorsmith"):
             need["iron"] += 10
-        for k, v in (w.upgrade_cost() or {}).items():
+        for k, v in ((w.upgrade_cost() or {}) if with_up else {}).items():
             if k in need:
                 need[k] += v
         return need
@@ -415,6 +505,9 @@ class Steward:
                 continue                            # keep the whole building inside the border
             if abs(x - hx) < st + sw / 2 or abs(y - hy) < st + sh / 2:
                 continue                            # never on the main streets
+            d = math.hypot(x - hx, y - hy)
+            if d + max(sw, sh) / 2 > S.WALL_RING - 22 and d - max(sw, sh) / 2 < S.MOAT_RING + 22:
+                continue                            # keep the ring for the town wall and its moat
             out.append((x, y))
         return out
 
@@ -491,6 +584,8 @@ class Steward:
                 r = w.radius * f
                 steps = int(2 * math.pi * r / 30)
                 start = w.rng.random() * math.tau
+                if w.tier >= S.WALLS_FROM_TIER and S.WALL_RING - 40 < r < S.MOAT_RING + 40:
+                    continue                        # that's where the wall and moat go
                 for i in range(steps):
                     a = start + i * math.tau / steps
                     x, y = hx + math.cos(a) * r, hy + math.sin(a) * r

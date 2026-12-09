@@ -967,14 +967,40 @@ class Game:
         pygame.draw.circle(scr, tuple(int(v * 0.5 + 60) for v in c.color), (sx, sy), R, 1)
         if c.stockade:
             pygame.draw.circle(scr, (110, 80, 50), (sx, sy), int(c.radius * 0.88 * z), max(2, int(4 * z)))
-        for hx, hy in c.huts:
-            px, py = self.to_screen(hx, hy)
-            pygame.draw.polygon(scr, (120, 90, 60), [(px - 11 * z, py + 8 * z), (px + 11 * z, py + 8 * z), (px, py - 10 * z)])
-            pygame.draw.polygon(scr, (40, 30, 20), [(px - 11 * z, py + 8 * z), (px + 11 * z, py + 8 * z), (px, py - 10 * z)], 1)
-        for tx, ty in c.towers:
-            px, py = self.to_screen(tx, ty)
-            pygame.draw.rect(scr, (90, 70, 50), (px - 7 * z, py - 16 * z, 14 * z, 24 * z))
-            pygame.draw.rect(scr, c.color, (px - 9 * z, py - 20 * z, 18 * z, 6 * z))
+        if 0 < c.palisade < 1:          # palisade going up: stakes appear round the ring
+            pygame.draw.arc(scr, (110, 80, 50), pygame.Rect(sx - c.radius * 0.88 * z, sy - c.radius * 0.88 * z,
+                            c.radius * 1.76 * z, c.radius * 1.76 * z), 0, math.tau * c.palisade, max(2, int(4 * z)))
+        for b in c.buildings:
+            if b.kind == "palisade":
+                continue
+            px, py = self.to_screen(b.x, b.y)
+            bw, bh = b.w * z, b.h * z
+            rr = pygame.Rect(0, 0, bw, bh)
+            rr.center = (px, py)
+            if not b.built:
+                pygame.draw.rect(scr, (150, 120, 80), rr, 1)
+                done = rr.copy()
+                done.height = int(bh * b.frac)
+                done.bottom = rr.bottom
+                pygame.draw.rect(scr, (120, 95, 65), done)
+                self.bar(px - 14, rr.top - 6, 28, b.frac, (240, 200, 80))
+            elif b.kind == "tower":
+                pygame.draw.rect(scr, (90, 70, 50), (px - 7 * z, py - 16 * z, 14 * z, 24 * z))
+                pygame.draw.rect(scr, c.color, (px - 9 * z, py - 20 * z, 18 * z, 6 * z))
+            elif b.kind == "tent":
+                pygame.draw.polygon(scr, (150, 125, 90), [(rr.left, rr.bottom), (rr.right, rr.bottom), (px, rr.top)])
+                pygame.draw.polygon(scr, (40, 30, 20), [(rr.left, rr.bottom), (rr.right, rr.bottom), (px, rr.top)], 1)
+            elif b.kind == "pen":
+                pygame.draw.rect(scr, (110, 140, 70), rr)
+                pygame.draw.rect(scr, (110, 80, 50), rr, 2)
+            else:
+                body = {"hut": (120, 90, 60), "longhouse": (100, 75, 50), "forge": (90, 85, 85)}[b.kind]
+                pygame.draw.rect(scr, body, rr)
+                pygame.draw.polygon(scr, tuple(int(v * 0.6) for v in c.color),
+                                    [(rr.left - 2, rr.top + 4), (rr.right + 2, rr.top + 4), (px, rr.top - 8 * z)])
+                pygame.draw.rect(scr, (40, 30, 20), rr, 1)
+        if not c.built:
+            self.bar(sx - 30, sy - 4, 60, c.progress / c.work, (240, 200, 80))
         k = S.CAMP_CORE * z
         pygame.draw.polygon(scr, c.color, [(sx - k, sy + k * 0.6), (sx + k, sy + k * 0.6), (sx, sy - k * 0.9)])
         pygame.draw.polygon(scr, (20, 15, 15), [(sx - k, sy + k * 0.6), (sx + k, sy + k * 0.6), (sx, sy - k * 0.9)], 2)
@@ -988,6 +1014,8 @@ class Game:
         w, scr, c = self.w, self.screen, self.camp
         rv = w.rivals
         lines = [(f"{c.title}" + (f" of {c.name}" if not c.is_post else f", an outpost of {c.name}"), COL["text"]),
+                 (rv.doing(c), (220, 190, 150)),
+                 ("Stores: " + ", ".join(f"{int(v)} {k}" for k, v in c.stock.items()) + f"   Workers {len(rv.folk_of(c))}/{c.housing()}", COL["dim"]),
                  (f"Great tent {int(c.hp)}/{int(c.max_hp)}", COL["text"]),
                  (f"Defenders {len(rv.guards_of(c))}/{c.garrison_cap}   Towers {len(c.towers)}", COL["text"])]
         if not c.is_post:
@@ -997,7 +1025,7 @@ class Game:
         fighters = sum(1 for s in w.settlers if s.job in ("guard", "archer"))
         lines.append((f"You have {fighters} fighters. It would take about {math.ceil(rv.threat(c))}.", COL["gold"]))
         lines.append(("Kill their warriors to set them back; burn the tent to break them.", COL["dim"]))
-        r = pygame.Rect(8, S.TOP_BAR + 22, 340, 62 + 17 * len(lines))
+        r = pygame.Rect(8, S.TOP_BAR + 22, 400, 62 + 17 * len(lines))
         self.camp_rect = r
         pygame.draw.rect(scr, (24, 22, 28), r)
         pygame.draw.rect(scr, c.color, r, 2)

@@ -281,6 +281,7 @@ ENEMIES = {
     "rebel":   dict(name="Rebel",       hp=50,  damage=7,  speed=70, cooldown=1.0, radius=10, cost=3,  color=(170, 70, 60)),
     "raider":  dict(name="Warband",     hp=90,  damage=12, speed=80, cooldown=0.9, radius=11, cost=5,  color=(120, 40, 40)),
     "soldier": dict(name="Man-at-arms", hp=140, damage=16, speed=65, cooldown=1.0, radius=11, cost=7,  color=(90, 90, 110)),
+    "folk":    dict(name="Camp worker", hp=25,  damage=2,  speed=55, cooldown=1.2, radius=8,  cost=1,  color=(140, 120, 95)),
     "knight":  dict(name="Knight",      hp=260, damage=25, speed=95, cooldown=1.1, radius=13, cost=12, color=(60, 60, 80)),
 }
 RAID_STAGES = [
@@ -310,7 +311,7 @@ CAMP_LEVELS = [            # strength needed, tent hp, garrison size, towers, la
 ]
 CAMP_NAMES = ("the Black Boar", "the Red Hand", "the Wolf Clan", "the Ashen Men", "the Iron Crows")
 CAMP_COLORS = ((150, 40, 40), (120, 60, 140), (60, 60, 70), (170, 110, 40), (40, 90, 110))
-CAMP_GROWTH = 0.085        # strength per second
+CAMP_GROWTH = 0.07         # strength per second
 CAMP_LAND = 0.02           # +2% growth per resource node in the camp's land (they harvest it)
 CAMP_LAND_MAX = 0.6
 CAMP_LOSS = 0.6            # strength lost per point of enemy "cost" killed
@@ -327,6 +328,36 @@ CAMP_TOWER_RATE = 1.6      # seconds between shots (shared by all its towers)
 CAMP_POST_LEVELS = (2, 4)  # the camp builds a war post toward you on reaching these levels
 CAMP_POST = dict(hp=900, garrison=4, towers=1, radius=100)
 CAMP_POST_WAY = 0.4        # how far toward your hall the post goes
+# What a camp builds. Its folk gather wood, stone and food from its land, place these as sites and build them.
+CAMP_BUILDINGS = {
+    "tent":      dict(name="Tent",       size=(26, 22), cost=dict(wood=10),            work=8,  folk=2),
+    "hut":       dict(name="Hut",        size=(32, 26), cost=dict(wood=24, stone=6),   work=14, folk=3),
+    "longhouse": dict(name="Longhouse",  size=(48, 30), cost=dict(wood=45, stone=20),  work=24, folk=5),
+    "pen":       dict(name="Pen",        size=(40, 30), cost=dict(wood=14),            work=10, food=0.2),
+    "tower":     dict(name="Watchtower", size=(20, 20), cost=dict(wood=30, stone=12),  work=16),
+    "forge":     dict(name="War forge",  size=(32, 26), cost=dict(wood=20, stone=25),  work=18),
+    "palisade":  dict(name="Palisade",   size=(0, 0),   cost=dict(wood=70),            work=40),
+}
+CAMP_PLAN = [   # per level: what it builds before it can grow, then the bigger great tent's cost and work
+    dict(build=["tent", "tent", "pen", "tent"],          up=dict(wood=40, stone=10),  work=25),
+    dict(build=["hut", "tower", "hut", "tent"],          up=dict(wood=60, stone=30),  work=35),
+    dict(build=["palisade", "forge", "tower", "hut"],    up=dict(wood=90, stone=60),  work=45),
+    dict(build=["longhouse", "tower", "hut", "pen"],     up=dict(wood=120, stone=90), work=55),
+    dict(build=["longhouse", "tower", "hut"],            up=None,                     work=0),
+]
+CAMP_WILDS = dict(tree=40, rock=14, berry=8)   # resource nodes scattered round a new camp
+CAMP_STOCK_CAP = dict(wood=250, stone=150, food=120)   # a camp stops gathering what it has this much of
+CAMP_START_STOCK = dict(wood=20, stone=0, food=20)
+CAMP_FOLK_START = 3
+CAMP_FOLK_T = 20           # seconds per new worker while there's room and food
+CAMP_FOLK_FOOD = 4         # food a new worker costs
+CAMP_CARRY = 3             # what a worker carries home per trip
+CAMP_GATHER_T = 2.5        # seconds per unit gathered
+CAMP_BUILD_RATE = 1.0      # work per second per builder
+CAMP_FOLK_REACH = 160      # how far past its land a camp's folk go for wood, stone and food
+CAMP_POST_COST = dict(wood=40, stone=15)
+CAMP_POST_WORK = 30
+CAMP_FORGE_SCALE = 1.15    # defenders armed at a war forge
 CAMP_RESETTLE_DAYS = 5     # survivors of a burned camp settle somewhere new after this many days
 CAMP_LOOT = dict(gold=40, food=25, wood=40, iron=4)   # per camp level + 1, when you burn the tent
 DEFENSE_SHARE_WAR = 0.45   # steward's fighter share while at war with a camp

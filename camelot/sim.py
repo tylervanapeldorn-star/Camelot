@@ -694,9 +694,11 @@ class World:
                     best, bd = n, d
         return best
 
-    def nearest_enemy(self, x, y, maxd):
+    def nearest_enemy(self, x, y, maxd, armed=False):
         best, bd = None, maxd
         for e in self.enemies:
+            if armed and e.role == "folk":
+                continue
             d = dist(x, y, e.x, e.y)
             if e.alive and d < bd:
                 best, bd = e, d
@@ -956,7 +958,7 @@ class World:
     def update_settler(self, s, dt):
         s.cooldown = max(0, s.cooldown - dt)
         hall = self.hall
-        enemies_near = self.nearest_enemy(s.x, s.y, 130)
+        enemies_near = self.nearest_enemy(s.x, s.y, 130, armed=True)
         # civilians run for the hall when raiders get close
         if s.asleep and (enemies_near or s.home not in self.buildings):
             s.asleep = False                        # woken by raiders, or the house is gone
@@ -1479,6 +1481,9 @@ class World:
         e.cooldown = max(0, e.cooldown - dt)
         e.retarget -= dt
         spec = S.ENEMIES[e.kind]
+        if e.role == "folk":
+            self.rivals.update_folk(e, dt)
+            return
         if e.role == "guard":
             if not e.camp.alive:
                 e.role = "raid"                  # its camp burned: fight on

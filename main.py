@@ -132,6 +132,7 @@ class Game:
         self.camp = None         # rival camp clicked on (camp card)
         self.camp_rect = None
         self.follow = False      # camera follows that person
+        self.watch_hero = False  # camera follows the hero while he runs himself
         self.person_rect = None
         self.person_tab = "about"   # person card tab: about | family
         self.speed_i = 0
@@ -236,6 +237,8 @@ class Game:
                     self.flash("No one to trade with: wait for a caravan or build a Market")
             elif ev.key == pygame.K_x:
                 self.flash(w.leader_home() or "You return to the hall")
+            elif ev.key in (pygame.K_RETURN, pygame.K_KP_ENTER):
+                self.toggle_hero()
             elif ev.key in (pygame.K_p, pygame.K_SPACE):
                 self.paused = not self.paused
             elif ev.key == pygame.K_TAB:
@@ -344,12 +347,15 @@ class Game:
                     self.speed_i = 0
                     self.flash(self.w.alert + " Speed set to x1")
                 self.w.alert = None
-        who = self.person if (self.follow and self.person) else self.w.leader
-        lx, ly = who.x, who.y
         vw, vh = self.view_size
-        tx, ty = lx - vw / 2, ly - vh / 2
-        self.cam[0] += (tx - self.cam[0]) * min(1, dt * 6)
-        self.cam[1] += (ty - self.cam[1]) * min(1, dt * 6)
+        if self.w.hero_auto and not (self.follow and self.person) and not self.watch_hero:
+            self.cam[0] += mv[0] * 700 / self.zoom * dt      # the hero runs himself: WASD looks around
+            self.cam[1] += mv[1] * 700 / self.zoom * dt
+        else:
+            who = self.person if (self.follow and self.person) else self.w.leader
+            tx, ty = who.x - vw / 2, who.y - vh / 2
+            self.cam[0] += (tx - self.cam[0]) * min(1, dt * 6)
+            self.cam[1] += (ty - self.cam[1]) * min(1, dt * 6)
         self.cam[0] = max(0, min(S.WORLD_W - vw, self.cam[0]))
         self.cam[1] = max(0, min(S.WORLD_H - vh, self.cam[1]))
         t, left = self.msg
@@ -708,6 +714,13 @@ class Game:
         pygame.draw.rect(self.screen, (20, 20, 20), (x - 1, y - 1, wd + 2, 5))
         pygame.draw.rect(self.screen, color, (x, y, int(wd * max(0, min(1, frac))), 3))
 
+    def toggle_hero(self):
+        w = self.w
+        w.hero_auto = not w.hero_auto
+        w.leader.goal = None
+        self.watch_hero = False
+        self.flash("You take control of your hero" if not w.hero_auto else "Your hero acts on his own. WASD now looks around")
+
     def button(self, rect, label, cb, enabled=True, tip="", selected=False, font=None):
         rect = pygame.Rect(rect)
         hover = rect.collidepoint(self.mouse_pos())
@@ -861,6 +874,18 @@ class Game:
                     "The steward places buildings the colony is short of (not walls or upgrades)",
                     selected=st.auto_build, font=self.fs)
         y += 25
+        L = w.leader
+        self.button((PANEL_X + 10, y, 150, 21), "Hero: " + ("on his own" if w.hero_auto else "you lead"), self.toggle_hero, True,
+                    "(Enter) Take control of your hero, or let him act on his own. He levels up from what he does either way",
+                    selected=not w.hero_auto, font=self.fs)
+        self.button((PANEL_X + 164, y, 58, 21), "Watch", lambda: setattr(self, "watch_hero", not self.watch_hero), w.hero_auto,
+                    "Keep the camera on your hero while he acts on his own (WASD looks around otherwise)",
+                    selected=self.watch_hero and w.hero_auto, font=self.fs)
+        y += 24
+        pct = 100 if L.level >= S.HERO_MAX else int(100 * L.xp / w.hero_need(L.level))
+        what = ("Dead, back soon" if not L.alive else L.doing) if w.hero_auto else "Under your command"
+        self.text(f"Lvl {L.level} ({pct}%) {what}"[:40], (PANEL_X + 12, y), self.fs, (200, 190, 240))
+        y += 17
         self.text(f"Idle: {idle}   Guard slots: {w.guard_slots}", (PANEL_X + 12, y + 2), self.fs, COL["dim"])
         y += 16
         nsites = len(w.sites())
@@ -981,7 +1006,7 @@ class Game:
                 "CAMELOT", "",
                 "You begin with nothing. Gather, attract settlers, grow from camp to castle.",
                 "Rival camps grow out in the wilds and send warbands every few nights. Click one to send your fighters to burn it.", "",
-                "WASD / arrows  move your leader (auto-attacks nearby foes)",
+                "WASD / arrows  look around (Enter: take control, then they move your hero)",
                 "Stand still    next to trees, rocks or berries to gather (or at a site to build it)",
                 "SPACE          pause and resume (P too). The game drops to x1 when a warband is coming",
                 "Build (bottom left) or hotkeys 1-9, 0, L, B, F, O, I, Q, Z, V, N, M, C  pick a building, click the map to place it",

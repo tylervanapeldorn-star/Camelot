@@ -285,6 +285,22 @@ LEADER_DAMAGE = 22
 LEADER_COOLDOWN = 0.45
 LEADER_GATHER_TIME = 0.45
 LEADER_RESPAWN = 10.0
+# ---- the hero: runs himself unless you take control, and levels up from whatever he does
+HERO_MAX = 20              # highest level
+HERO_XP = 30               # xp for level 2; level n needs HERO_XP * n^1.4
+HERO_HP_PER = 12           # max health per level
+HERO_DMG_PER = 0.08        # +8% damage per level
+HERO_WORK_PER = 0.06       # +6% building and gathering speed per level
+HERO_SPEED_PER = 0.012     # +1.2% walking speed per level
+HERO_XP_KILL = 3           # xp per kill (+ the foe's cost)
+HERO_XP_TENT = 0.04        # xp per point of damage to a great tent
+HERO_XP_BUILD = 0.5        # xp per second of building
+HERO_XP_GATHER = 0.6       # xp per resource gathered
+HERO_XP_FIND = 10          # xp per find looted
+HERO_REST = 0.35           # on his own he goes home to mend below this share of health...
+HERO_READY = 0.9           # ...and goes back out at this share
+HERO_PATROL = 180          # how far past the border he will chase raiders
+HERO_FIND_REACH = 700      # how far past the border he will go for a find
 
 # Homes: every family (kin, plus partners) lives together in one house: a hut, or the hall for those
 # without one. A house takes as many as the family needs, but each person over its room costs comfort.

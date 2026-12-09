@@ -207,6 +207,12 @@ class Leader:
         self.gather_t = 0.0
         self.respawn = 0.0
         self.facing = 0.0
+        self.level, self.xp = 1, 0.0
+        self.xp_you = self.xp_self = 0.0   # how much he learned under your control / on his own
+        self.goal = None                    # on his own: (what, thing, x, y)
+        self.think_t = 0.0
+        self.resting = False
+        self.doing = "Looking for something to do"
 
     @property
     def alive(self):
@@ -280,6 +286,7 @@ class World:
         self.name_pool = list(S.SETTLER_NAMES)
         self.rng.shuffle(self.name_pool)
         self._gen_nodes()
+        self.hero_auto = True                  # the hero runs himself until you take control
         self.war, self.war_by = None, None     # rival camp your fighters are sent against, and who sent them
         self.rivals = Rivals(self)
         for _ in range(S.FINDS_START):
@@ -2050,8 +2057,131 @@ class World:
         return best or self.hall
 
     # ------------------------------------------------------------ leader
+    # ------------------------------------------------------------ the hero
+    def hero_need(self, lv):
+        return S.HERO_XP * lv ** 1.4
+
+    def hero_xp(self, v):
+        """The hero learns from everything he does, whether you're steering him or not."""
+        L = self.leader
+        if L.level >= S.HERO_MAX:
+            return
+        L.xp += v
+        if self.hero_auto:
+            L.xp_self += v
+        else:
+            L.xp_you += v
+        while L.level < S.HERO_MAX and L.xp >= self.hero_need(L.level):
+            L.xp -= self.hero_need(L.level)
+            L.level += 1
+            L.max_hp += S.HERO_HP_PER
+            L.hp = min(L.max_hp, L.hp + S.HERO_HP_PER * 2)
+            self.say(f"Your hero reaches level {L.level}!", "good")
+            self.fx("ring", x=L.x, y=L.y, r=26, ttl=0.7)
+
+    @property
+    def hero_dmg(self):
+        return S.LEADER_DAMAGE * (1.5 if self.has("chivalry") else 1.0) * (1 + S.HERO_DMG_PER * (self.leader.level - 1))
+
+    @property
+    def hero_work(self):
+        return 1 + S.HERO_WORK_PER * (self.leader.level - 1)
+
+    def hero_goal_ok(self, g):
+        if g is None:
+            return False
+        what, o = g[0], g[1]
+        if what == "foe":
+            return o.alive and o in self.enemies
+        if what == "site":
+            return o in self.buildings and not o.built
+        if what == "node":
+            return o.alive and o.amount > 0
+        if what == "find":
+            return not o.taken
+        if what in ("tent", "rally"):
+            return self.war is not None
+        return True
+
+    def hero_choose(self):
+        """On his own the hero mends when hurt, then fights raiders, marches with the army, fetches finds,
+        builds, and otherwise gathers what the town is shortest of."""
+        L, h = self.leader, self.hall
+        if L.hp < L.max_hp * S.HERO_REST:
+            L.resting = True
+        elif L.hp >= L.max_hp * S.HERO_READY:
+            L.resting = False
+        if L.resting:
+            return ("rest", None, h.x, h.y + h.h / 2 + 22), "Mending at the hall"
+        reach = self.radius + S.HERO_PATROL
+        foes = [e for e in self.enemies if e.alive and e.role in ("raid", "loot")
+                and (dist(e.x, e.y, h.x, h.y) < reach or dist(e.x, e.y, L.x, L.y) < 150)]
+        if foes:
+            e = min(foes, key=lambda o: dist(o.x, o.y, L.x, L.y))
+            return ("foe", e, e.x, e.y), "Fighting off raiders"
+        war = self.war
+        if war is not None:
+            m = getattr(self, "muster", None)
+            if m and not m["go"]:
+                return ("rally", None, m["x"], m["y"]), f"Mustering to march on {war.name}"
+            near = self.nearest_enemy(L.x, L.y, 140, armed=True)
+            if near:
+                return ("foe", near, near.x, near.y), f"Fighting at {war.name}"
+            return ("tent", war, war.x, war.y), f"Leading the attack on {war.name}"
+        finds = [f for f in self.finds if f.found and not f.taken and dist(f.x, f.y, h.x, h.y) < self.radius + S.HERO_FIND_REACH
+                 and not self.rivals.held_by(f.x, f.y, 60)]
+        if finds:
+            f = min(finds, key=lambda o: dist(o.x, o.y, L.x, L.y))
+            return ("find", f, f.x, f.y), f"Fetching {S.FINDS[f.kind]['name']}"
+        sites = self.sites()
+        if sites:
+            b = min(sites, key=lambda o: dist(o.x, o.y, L.x, L.y))
+            return ("site", b, b.x, b.y), f"Building the {S.BUILDINGS[b.kind]['name'].lower()}"
+        target = dict(wood=150, stone=90, food=max(60, 6 * self.upkeep))
+        want = min(target, key=lambda r: self.res[r] / target[r])     # what the town is shortest of
+        for res in (want, "wood"):
+            nodes = [n for n in self.nodes if n.alive and n.amount > 0 and n.resource == res and self.node_open(n)
+                     and not getattr(n, "held", False) and dist(n.x, n.y, h.x, h.y) < self.radius + 150]
+            if nodes:
+                n = min(nodes, key=lambda o: dist(o.x, o.y, L.x, L.y))
+                return ("node", n, n.x, n.y), f"Gathering {res}"
+        return None, "Looking for something to do"
+
+    def hero_brain(self, dt):
+        """What the hero does when you're not steering him: a direction to walk and whether to work."""
+        L = self.leader
+        L.think_t -= dt
+        if L.think_t <= 0 or not self.hero_goal_ok(L.goal):
+            L.think_t = 1.0
+            L.goal, L.doing = self.hero_choose()
+        g = L.goal
+        if g is None:
+            return (0, 0), True
+        what, o, x, y = g
+        if what == "foe":
+            x, y = o.x, o.y
+            d, reach = dist(L.x, L.y, x, y), 34
+        elif what == "site":
+            d, reach = rect_circle_dist(o.rect, L.x, L.y), 22
+        elif what == "node":
+            d, reach = dist(L.x, L.y, x, y) - o.radius, 28
+        elif what == "tent":
+            d, reach = dist(L.x, L.y, x, y), S.CAMP_CORE + 12
+        else:
+            d, reach = dist(L.x, L.y, x, y), 16
+        if d <= reach:
+            return (0, 0), what in ("site", "node")
+        wp = self.waypoint(L, x, y) if d > 40 else None
+        if wp is not None and dist(L.x, L.y, *wp) < 10:
+            L.path.pop(0)
+            wp = L.path[0] if L.path else None
+        tx, ty = wp if wp is not None else (x, y)
+        return (tx - L.x, ty - L.y), False
+
     def update_leader(self, dt, move, act):
         L = self.leader
+        if self.hero_auto and L.alive:
+            move, act = self.hero_brain(dt)
         if not L.alive:
             L.respawn -= dt
             if L.respawn <= 0:
@@ -2067,7 +2197,8 @@ class World:
         n = math.hypot(dx, dy)
         if n:
             L.facing = math.atan2(dy, dx)
-            nx, ny = L.x + dx / n * S.LEADER_SPEED * dt, L.y + dy / n * S.LEADER_SPEED * dt
+            sp = S.LEADER_SPEED * (1 + S.HERO_SPEED_PER * (L.level - 1))
+            nx, ny = L.x + dx / n * sp * dt, L.y + dy / n * sp * dt
             if self.blocking(L.x, L.y, 9) is not None:
                 self.unstick(L)            # something got built on top of us
             elif self.blocking(nx, ny, 9) is None:
@@ -2085,14 +2216,18 @@ class World:
                 if f.claimed is not None:
                     f.claimed.goal, f.claimed.phase = None, None
                 self.bring_home(self.roll_loot(f), L.x, L.y, "You")
+                self.hero_xp(S.HERO_XP_FIND)
         foe = self.nearest_enemy(L.x, L.y, 52)
         tent = None if foe else self.rivals.at(L.x, L.y, 20)
         if foe and L.cooldown <= 0:
             L.cooldown = S.LEADER_COOLDOWN
-            self.hit_enemy(foe, S.LEADER_DAMAGE * (1.5 if self.has("chivalry") else 1.0), L.x, L.y)
+            self.hit_enemy(foe, self.hero_dmg, L.x, L.y)
+            if foe.hp <= 0:
+                self.hero_xp(S.HERO_XP_KILL + S.ENEMIES[foe.kind]["cost"])
         elif tent and L.cooldown <= 0:
             L.cooldown = S.LEADER_COOLDOWN
-            self.rivals.hit(tent, S.LEADER_DAMAGE * (1.5 if self.has("chivalry") else 1.0), L.x, L.y)
+            self.rivals.hit(tent, self.hero_dmg, L.x, L.y)
+            self.hero_xp(S.HERO_XP_TENT * self.hero_dmg)
         elif act and not foe and not tent:
             site = None
             for b in self.sites():
@@ -2100,7 +2235,8 @@ class World:
                     site = b
                     break
             if site:
-                self.add_build_work(site, S.LEADER_BUILD_RATE * dt)
+                self.add_build_work(site, S.LEADER_BUILD_RATE * self.hero_work * dt)
+                self.hero_xp(S.HERO_XP_BUILD * dt)
                 L.gather_t += dt
                 if L.gather_t >= 0.5:
                     L.gather_t = 0
@@ -2121,10 +2257,11 @@ class World:
                         node, bd = nd, d
             if node:
                 L.gather_t += dt
-                if L.gather_t >= self.gather_time(node.resource, S.LEADER_GATHER_TIME):
+                if L.gather_t >= self.gather_time(node.resource, S.LEADER_GATHER_TIME) / self.hero_work:
                     L.gather_t = 0
                     node.amount -= 1
                     self.res[node.resource] += 1
+                    self.hero_xp(S.HERO_XP_GATHER)
                     self.fx("text", x=node.x, y=node.y - 18, text=f"+1 {node.resource}",
                             color=(255, 255, 255), ttl=0.6)
                     if node.amount <= 0:

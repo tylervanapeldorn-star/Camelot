@@ -5,13 +5,23 @@ from camelot import settings as S
 from camelot.sim import World
 
 def bot(w):
-    # keep a sensible job mix
+    # keep a sensible job mix that adds up to the population, fighters first
     pop = w.pop
-    w.quota["woodcutter"] = max(1, pop // 3)
-    w.quota["farmer"] = min(2 * w.count("farm"), pop // 3)
-    w.quota["mason"] = pop // 5 if w.tier >= 0 else 0
-    w.quota["guard"] = min(w.guard_slots, pop // 3)
-    w.quota["builder"] = max(1, pop // 6)
+    left = pop
+    def give(job, n):
+        nonlocal left
+        n = max(0, min(n, left, w.job_cap(job)))
+        w.quota[job] = n
+        left -= n
+    give("guard", pop // 4)
+    give("archer", pop // 6)
+    give("smith", 2)
+    give("healer", 1)
+    give("builder", max(1, pop // 7))
+    give("farmer", min(2 * w.count("farm"), pop // 4))
+    give("hunter", pop // 8)
+    give("mason", pop // 6)
+    give("woodcutter", left)
     cx, cy = w.hall.x, w.hall.y
     import math
     n = len(w.buildings)
@@ -34,6 +44,14 @@ def bot(w):
         want.append("barracks")
     if w.tier >= 2 and count("market") < 1:
         want.append("market")
+    if w.pop >= 3 and count("lodge") < 1:
+        want.append("lodge")
+    if w.tier >= 1 and count("range") < 1 + w.tier // 2:
+        want.append("range")
+    if w.tier >= 2 and count("forge") < 1:
+        want.append("forge")
+    if w.tier >= 3 and count("chapel") < 1:
+        want.append("chapel")
     for k in want:
         for i in range(60):
             x, y = spot(n * 7 + i, 90 + (i % 10) * 18 + 20 * w.tier)

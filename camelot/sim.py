@@ -73,6 +73,8 @@ class Settler:
         self.timer = 0.0
         self.target = None
         self.retarget = 0.0
+        self.phase = None       # hunter trip stage: None | out | hunt | back
+        self.working = False    # smith standing at the forge
         self.hidden = False
         self.cooldown = 0.0
         self.wander = (x, y)
@@ -195,7 +197,8 @@ class World:
         self.leader = Leader(cx, cy + 90)
         self.res = dict(S.START_RESOURCES)
         self.tier = 0
-        self.quota = dict(woodcutter=1, builder=1, mason=0, farmer=0, guard=0)
+        self.quota = {j: 0 for j in S.JOBS}
+        self.quota.update(woodcutter=1, builder=1)
         self.builders = Builder(self)
         self.time = 0.0
         self.phase = "day"
@@ -270,6 +273,21 @@ class World:
     @property
     def guard_slots(self):
         return S.GUARD_BASE_SLOTS + S.BARRACKS_SLOTS * self.count("barracks") + 2 * self.tier
+
+    def job_cap(self, job):
+        """Most settlers a job can take: guards by guard slots, building jobs by their buildings."""
+        if job == "guard":
+            return self.guard_slots
+        if job in S.JOB_SLOTS:
+            kind, n = S.JOB_SLOTS[job]
+            return n * self.count(kind)
+        return 99
+
+    @property
+    def arms_bonus(self):
+        """Damage multiplier from smiths working at forges."""
+        smiths = sum(1 for s in self.settlers if s.job == "smith" and s.working)
+        return 1.0 + S.SMITH_BONUS * min(S.SMITH_MAX, smiths)
 
     def can_afford(self, cost):
         return all(self.res[k] >= v for k, v in cost.items())
@@ -413,7 +431,7 @@ class World:
         return None
 
     def set_quota(self, job, delta):
-        cap = self.guard_slots if job == "guard" else 99
+        cap = self.job_cap(job)
         self.quota[job] = max(0, min(cap, self.quota[job] + delta))
         self.assign_t = 0
 
@@ -434,7 +452,7 @@ class World:
     def assign_jobs(self):
         by = {j: [s for s in self.settlers if s.job == j] for j in S.JOBS}
         for j in S.JOBS:
-            cap = self.guard_slots if j == "guard" else 99
+            cap = self.job_cap(j)
             want = min(self.quota[j], cap)
             while len(by[j]) > want:
                 s = by[j].pop()
@@ -442,7 +460,7 @@ class World:
                 s.job = "idle"
         idle = [s for s in self.settlers if s.job == "idle"]
         for j in S.JOBS:
-            cap = self.guard_slots if j == "guard" else 99
+            cap = self.job_cap(j)
             want = min(self.quota[j], cap)
             while len(by[j]) < want and idle:
                 s = idle.pop()
@@ -457,6 +475,8 @@ class World:
                 b.workers.remove(s)
         s.target = None
         s.carry = 0
+        s.phase = None
+        s.working = False
 
     def move(self, e, tx, ty, speed, dt):
         d = dist(e.x, e.y, tx, ty)
@@ -472,7 +492,7 @@ class World:
         hall = self.hall
         enemies_near = self.nearest_enemy(s.x, s.y, 130)
         # civilians run for the hall when raiders get close
-        if s.job != "guard":
+        if s.job not in ("guard", "archer"):
             if s.hidden:
                 if not self.nearest_enemy(hall.x, hall.y, 260):
                     s.hidden = False
@@ -492,6 +512,14 @@ class World:
             self.update_gatherer(s, S.JOB_RESOURCE[s.job], dt)
         elif s.job == "farmer":
             self.update_farmer(s, dt)
+        elif s.job == "hunter":
+            self.update_hunter(s, dt)
+        elif s.job == "smith":
+            self.update_smith(s, dt)
+        elif s.job == "archer":
+            self.update_archer(s, dt)
+        elif s.job == "healer":
+            self.update_healer(s, dt)
         else:
             self.update_idle(s, dt)
 
@@ -539,14 +567,25 @@ class World:
             self.nodes.remove(node)
             self.fx("puff", x=node.x, y=node.y)
 
-    def update_farmer(self, s, dt):
-        farm = s.target if isinstance(s.target, Building) and s.target in self.buildings else None
-        if farm is None:
-            for b in self.buildings:
-                if b.kind == "farm" and b.built and len(b.workers) < 2:
-                    b.workers.append(s)
-                    farm = s.target = b
+    def workplace(self, s, kind):
+        """The finished building of this kind the settler works at, claiming a free slot if needed."""
+        b = s.target if isinstance(s.target, Building) and s.target in self.buildings else None
+        if b is None:
+            slots = S.BUILDINGS[kind].get("workers", 2)
+            for c in self.buildings:
+                if c.kind == kind and c.built and len(c.workers) < slots:
+                    c.workers.append(s)
+                    b = s.target = c
                     break
+        return b
+
+    def work_spot(self, b, s):
+        """Where a worker stands: left or right of the building's front."""
+        i = b.workers.index(s) if s in b.workers else 0
+        return b.x + (-14 if i == 0 else 14), b.y + b.h / 2 + 8
+
+    def update_farmer(self, s, dt):
+        farm = self.workplace(s, "farm")
         if farm is None:
             self.update_gatherer(s, "food", dt)
             return
@@ -556,6 +595,92 @@ class World:
                 s.timer = 0
                 self.res["food"] += 1
                 self.fx("text", x=s.x, y=s.y - 14, text="+1 food", color=(230, 200, 80), ttl=0.8)
+
+    def update_hunter(self, s, dt):
+        lodge = self.workplace(s, "lodge")
+        if lodge is None:
+            self.update_gatherer(s, "food", dt)
+            return
+        if s.phase is None:
+            # head out past the border to hunt
+            a = self.rng.random() * math.tau
+            r = self.radius + self.rng.uniform(80, 260)
+            s.wander = (max(40, min(S.WORLD_W - 40, self.hall.x + math.cos(a) * r)),
+                        max(40, min(S.WORLD_H - 40, self.hall.y + math.sin(a) * r)))
+            s.phase, s.timer = "out", 0
+        if s.phase == "out":
+            if self.move(s, *s.wander, S.SETTLER_SPEED, dt):
+                s.phase = "hunt"
+        elif s.phase == "hunt":
+            s.timer += dt
+            if s.timer >= S.HUNT_TIME:
+                s.timer = 0
+                s.carry, s.carry_res = S.HUNT_FOOD, "food"
+                s.phase = "back"
+        elif s.phase == "back":
+            if self.move(s, *self.work_spot(lodge, s), S.SETTLER_SPEED, dt):
+                self.res["food"] += s.carry
+                self.fx("text", x=s.x, y=s.y - 14, text=f"+{s.carry} food", color=(230, 200, 80), ttl=0.8)
+                s.carry = 0
+                s.phase = None
+
+    def update_smith(self, s, dt):
+        forge = self.workplace(s, "forge")
+        s.working = False
+        if forge is None:
+            self.update_idle(s, dt)
+            return
+        if self.move(s, *self.work_spot(forge, s), S.SETTLER_SPEED, dt):
+            s.working = True
+            s.timer += dt
+            if s.timer >= 0.7:
+                s.timer = 0
+                self.fx("hammer", x=s.x, y=s.y - 8, ttl=0.2)
+
+    def update_archer(self, s, dt):
+        if s.max_hp != S.ARCHER_HP:
+            s.hp = S.ARCHER_HP * s.hp / s.max_hp
+            s.max_hp = S.ARCHER_HP
+        foe = self.nearest_enemy(s.x, s.y, 320)
+        if foe:
+            if dist(s.x, s.y, foe.x, foe.y) <= S.ARCHER_RANGE:
+                if s.cooldown <= 0:
+                    s.cooldown = S.ARCHER_COOLDOWN
+                    self.fx("shot", x=s.x, y=s.y - 8, x2=foe.x, y2=foe.y, ttl=0.12)
+                    self.hit_enemy(foe, S.ARCHER_DAMAGE * self.arms_bonus, s.x, s.y)
+            else:
+                self.move(s, foe.x, foe.y, S.SETTLER_SPEED, dt)
+            return
+        r = 70 + 30 * self.tier
+        self.move(s, self.hall.x + math.cos(s.post_angle) * r, self.hall.y + math.sin(s.post_angle) * r,
+                  S.SETTLER_SPEED * 0.8, dt)
+
+    def update_healer(self, s, dt):
+        hall = self.hall
+        best, bd = None, self.radius + 60
+        cands = [o for o in self.settlers if o is not s and o.alive and not o.hidden and o.hp < o.max_hp]
+        if self.leader.alive and self.leader.hp < self.leader.max_hp:
+            cands.append(self.leader)
+        for o in cands:
+            if dist(o.x, o.y, hall.x, hall.y) < self.radius + 60:
+                d = dist(s.x, s.y, o.x, o.y)
+                if d < bd:
+                    best, bd = o, d
+        if best is None:
+            chapel = next((b for b in self.buildings if b.kind == "chapel" and b.built), None)
+            if chapel is None:
+                self.update_idle(s, dt)
+            else:
+                self.move(s, chapel.x, chapel.y + chapel.h / 2 + 10, S.SETTLER_SPEED * 0.6, dt)
+            return
+        if bd > S.HEAL_REACH:
+            self.move(s, best.x, best.y, S.SETTLER_SPEED, dt)
+            return
+        best.hp = min(best.max_hp, best.hp + S.HEAL_RATE * dt)
+        s.timer += dt
+        if s.timer >= 0.5:
+            s.timer = 0
+            self.fx("heal", x=best.x, y=best.y - 12, ttl=0.5)
 
     def update_guard(self, s, dt):
         bonus = S.BARRACKS_BONUS if self.count("barracks") else 1.0
@@ -568,7 +693,7 @@ class World:
             if dist(s.x, s.y, foe.x, foe.y) <= foe.radius + 16:
                 if s.cooldown <= 0:
                     s.cooldown = S.GUARD_COOLDOWN
-                    self.hit_enemy(foe, S.GUARD_DAMAGE * bonus, s.x, s.y)
+                    self.hit_enemy(foe, S.GUARD_DAMAGE * bonus * self.arms_bonus, s.x, s.y)
             else:
                 self.move(s, foe.x, foe.y, S.SETTLER_SPEED * 1.1, dt)
             return
@@ -784,7 +909,7 @@ class World:
             if foe:
                 b.cooldown = spec["rate"]
                 self.fx("shot", x=b.x, y=b.y - 14, x2=foe.x, y2=foe.y, ttl=0.12)
-                self.hit_enemy(foe, spec["damage"], b.x, b.y)
+                self.hit_enemy(foe, spec["damage"] * self.arms_bonus, b.x, b.y)
 
     # ------------------------------------------------------------ main step
     def dawn(self):

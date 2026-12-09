@@ -13,8 +13,16 @@ VIEW_W, VIEW_H = PANEL_X, S.SCREEN_H - S.TOP_BAR - S.BOTTOM_BAR
 COL = dict(grass=(74, 110, 62), grass2=(68, 103, 57), ui=(30, 28, 34), ui2=(46, 42, 52), text=(235, 230, 215),
            dim=(160, 155, 145), good=(120, 210, 120), bad=(230, 100, 90), gold=(240, 205, 80))
 RES_COL = dict(wood=(170, 120, 70), stone=(170, 170, 185), food=(220, 190, 80), gold=(240, 205, 80))
-JOB_LABEL = dict(woodcutter="Woodcutters", builder="Builders", mason="Masons", farmer="Farmers", guard="Guards")
-SPEEDS = [1, 2, 4]
+JOB_LABEL = dict(woodcutter="Woodcutters", builder="Builders", mason="Masons", farmer="Farmers", guard="Guards",
+                 hunter="Hunters", smith="Smiths", archer="Archers", healer="Healers")
+JOB_TIP = dict(woodcutter="Cut trees for wood", builder="Build sites, repair damage, else cut wood",
+               mason="Quarry rocks for stone", farmer="Work farms (2 each), else pick berries",
+               hunter="Hunt past the border for food. Needs a Hunting Lodge (2 each)",
+               smith="+15% damage to guards, archers, towers. Needs a Forge (2 each)",
+               guard="Fight raiders up close", archer="Shoot raiders from range. Needs an Archery Range (3 each)",
+               healer="Mend wounded settlers and you. Needs a Chapel (2 each)")
+SPEEDS = [1, 2, 4, 8]
+ZOOM_MIN, ZOOM_MAX = 0.5, 2.0
 
 
 class Game:
@@ -36,6 +44,8 @@ class Game:
         self.cam = [self.w.hall.x - VIEW_W / 2, self.w.hall.y - VIEW_H / 2]
         self.sel = None          # selected building kind
         self.speed_i = 0
+        self.zoom = 1.0
+        self.ws = None           # off-screen surface the world is drawn on, scaled for zoom
         self.paused = False
         self.help = True
         self.msg = ("", 0)
@@ -44,11 +54,30 @@ class Game:
         self.build_bar_rects = {}
 
     # ---------------------------------------------------------------- coords
+    # world -> position on the off-screen world surface (before zoom scaling)
     def to_screen(self, x, y):
-        return int(x - self.cam[0]), int(y - self.cam[1] + S.TOP_BAR)
+        return int(x - self.cam[0]), int(y - self.cam[1])
 
+    # window position -> world
     def to_world(self, sx, sy):
-        return sx + self.cam[0], sy - S.TOP_BAR + self.cam[1]
+        return sx / self.zoom + self.cam[0], (sy - S.TOP_BAR) / self.zoom + self.cam[1]
+
+    @property
+    def view_size(self):
+        """How much of the world fits in the view at this zoom."""
+        return VIEW_W / self.zoom, VIEW_H / self.zoom
+
+    def set_zoom(self, z):
+        old_w, old_h = self.view_size
+        self.zoom = max(ZOOM_MIN, min(ZOOM_MAX, z))
+        new_w, new_h = self.view_size
+        # keep the centre of the view in place
+        self.cam[0] += (old_w - new_w) / 2
+        self.cam[1] += (old_h - new_h) / 2
+
+    def set_speed(self, i):
+        self.speed_i = i
+        self.paused = False
 
     def flash(self, text):
         self.msg = (text, 2.2)
@@ -78,6 +107,10 @@ class Game:
                 self.paused = not self.paused
             elif ev.key == pygame.K_TAB:
                 self.speed_i = (self.speed_i + 1) % len(SPEEDS)
+            elif ev.key in (pygame.K_EQUALS, pygame.K_PLUS, pygame.K_KP_PLUS):
+                self.set_zoom(self.zoom * 1.25)
+            elif ev.key in (pygame.K_MINUS, pygame.K_KP_MINUS):
+                self.set_zoom(self.zoom / 1.25)
             elif ev.key == pygame.K_h:
                 self.help = not self.help
             elif ev.key == pygame.K_u:
@@ -86,10 +119,9 @@ class Game:
                     self.flash(err)
             elif ev.key == pygame.K_r and w.state != "playing":
                 self.new_game()
-            elif pygame.K_1 <= ev.key <= pygame.K_9:
-                n = ev.key - pygame.K_0
+            elif ev.unicode:
                 for k, spec in S.BUILDINGS.items():
-                    if spec["key"] == n:
+                    if spec["key"].lower() == ev.unicode.lower():
                         self.sel = None if self.sel == k else k
         elif ev.type == pygame.MOUSEBUTTONDOWN:
             mx, my = self.mouse_pos()
@@ -110,6 +142,8 @@ class Game:
                         was_site = not b.built
                         w.demolish(b)
                         self.flash("Site cancelled (full refund)" if was_site else "Demolished (half refunded)")
+        elif ev.type == pygame.MOUSEWHEEL:
+            self.set_zoom(self.zoom * (1.12 ** ev.y))
         elif ev.type == pygame.MOUSEBUTTONUP and ev.button == 1:
             self.painting = False
 
@@ -128,11 +162,12 @@ class Game:
             for _ in range(SPEEDS[self.speed_i]):
                 self.w.update(dt, mv, act)
         lx, ly = self.w.leader.x, self.w.leader.y
-        tx, ty = lx - VIEW_W / 2, ly - VIEW_H / 2
+        vw, vh = self.view_size
+        tx, ty = lx - vw / 2, ly - vh / 2
         self.cam[0] += (tx - self.cam[0]) * min(1, dt * 6)
         self.cam[1] += (ty - self.cam[1]) * min(1, dt * 6)
-        self.cam[0] = max(0, min(S.WORLD_W - VIEW_W, self.cam[0]))
-        self.cam[1] = max(0, min(S.WORLD_H - VIEW_H, self.cam[1]))
+        self.cam[0] = max(0, min(S.WORLD_W - vw, self.cam[0]))
+        self.cam[1] = max(0, min(S.WORLD_H - vh, self.cam[1]))
         t, left = self.msg
         self.msg = (t, max(0, left - dt))
 
@@ -148,15 +183,30 @@ class Game:
         return r
 
     def draw_world(self):
+        # draw the world at 1:1 on an off-screen surface sized to what the zoom shows, then scale it into the view
+        vw, vh = (int(math.ceil(v)) for v in self.view_size)
+        if self.ws is None or self.ws.get_size() != (vw, vh):
+            self.ws = pygame.Surface((vw, vh))
+        real = self.screen
+        self.screen = self.ws
+        try:
+            self._draw_world(vw, vh)
+        finally:
+            self.screen = real
+        if (vw, vh) == (VIEW_W, VIEW_H):
+            real.blit(self.ws, (0, S.TOP_BAR))
+        else:
+            real.blit(pygame.transform.smoothscale(self.ws, (VIEW_W, VIEW_H)), (0, S.TOP_BAR))
+
+    def _draw_world(self, VW, VH):
         w, scr = self.w, self.screen
-        view = pygame.Rect(0, S.TOP_BAR, VIEW_W, VIEW_H)
-        scr.set_clip(view)
+        view = pygame.Rect(0, 0, VW, VH)
         scr.fill(COL["grass"], view)
         g = 120
         x0 = -int(self.cam[0]) % g
-        y0 = -int(self.cam[1]) % g + S.TOP_BAR
-        for gx in range(x0 - g, VIEW_W, g):
-            for gy in range(y0 - g, S.TOP_BAR + VIEW_H, g):
+        y0 = -int(self.cam[1]) % g
+        for gx in range(x0 - g, VW, g):
+            for gy in range(y0 - g, VH, g):
                 if ((gx + int(self.cam[0])) // g + (gy + int(self.cam[1])) // g) % 2 == 0:
                     pygame.draw.rect(scr, COL["grass2"], (gx, gy, g, g))
         hx, hy = self.to_screen(w.hall.x, w.hall.y)
@@ -170,7 +220,7 @@ class Game:
                                 (px + math.cos(a - 2.4) * 16, py + math.sin(a - 2.4) * 16)])
         for n in w.nodes:
             sx, sy = self.to_screen(n.x, n.y)
-            if not (-30 < sx < VIEW_W + 30 and -30 < sy < S.SCREEN_H + 30):
+            if not (-30 < sx < VW + 30 and -30 < sy < VH + 30):
                 continue
             if n.kind == "tree":
                 pygame.draw.rect(scr, (90, 60, 40), (sx - 3, sy, 6, 12))
@@ -215,6 +265,22 @@ class Game:
                 pygame.draw.rect(scr, (30, 25, 20), r, 2)
                 if b.kind == "tower":
                     pygame.draw.circle(scr, (220, 220, 200), (sx, sy), 6)
+                elif b.kind == "lodge":
+                    pygame.draw.polygon(scr, (80, 60, 35), [(r.left, r.top), (r.right, r.top), (sx, r.top - 14)])
+                    pygame.draw.line(scr, (230, 220, 190), (sx - 8, sy - 6), (sx - 3, sy + 2), 2)
+                    pygame.draw.line(scr, (230, 220, 190), (sx + 8, sy - 6), (sx + 3, sy + 2), 2)
+                elif b.kind == "range":
+                    for i, c in enumerate(((230, 230, 220), (200, 60, 50), (230, 230, 220))):
+                        pygame.draw.circle(scr, c, (r.right - 16, sy), 11 - i * 4)
+                    pygame.draw.line(scr, (90, 60, 30), (r.left + 8, sy - 10), (r.left + 8, sy + 10), 3)
+                elif b.kind == "forge":
+                    glow = 5 + int(2 * math.sin(w.time * 8)) if any(s.working for s in b.workers) else 3
+                    pygame.draw.circle(scr, (250, 140, 40), (sx, sy + 4), glow)
+                    pygame.draw.rect(scr, (60, 55, 55), (r.right - 14, r.top - 12, 8, 14))
+                elif b.kind == "chapel":
+                    pygame.draw.polygon(scr, (120, 70, 60), [(r.left, r.top), (r.right, r.top), (sx, r.top - 18)])
+                    pygame.draw.line(scr, (240, 210, 90), (sx, sy - 12), (sx, sy + 8), 3)
+                    pygame.draw.line(scr, (240, 210, 90), (sx - 7, sy - 5), (sx + 7, sy - 5), 3)
                 elif b.kind == "farm":
                     for i in range(1, 5):
                         pygame.draw.line(scr, (120, 100, 40), (r.left + 4, r.top + i * 11), (r.right - 4, r.top + i * 11), 2)
@@ -252,6 +318,10 @@ class Game:
                 pygame.draw.circle(scr, (255, 255, 255), self.to_screen(f["x"], f["y"]), 12, 2)
             elif k == "puff":
                 pygame.draw.circle(scr, (220, 220, 210), self.to_screen(f["x"], f["y"]), int(8 + f["t"] * 60), 2)
+            elif k == "heal":
+                hx_, hy_ = self.to_screen(f["x"], f["y"] - f["t"] * 20)
+                pygame.draw.line(scr, (120, 240, 140), (hx_ - 4, hy_), (hx_ + 4, hy_), 2)
+                pygame.draw.line(scr, (120, 240, 140), (hx_, hy_ - 4), (hx_, hy_ + 4), 2)
             elif k == "hammer":
                 hx_, hy_ = self.to_screen(f["x"], f["y"])
                 pygame.draw.line(scr, (250, 235, 190), (hx_ - 4, hy_ - 4), (hx_ + 4, hy_ + 4), 2)
@@ -276,10 +346,9 @@ class Game:
                     pygame.draw.circle(scr, (255, 255, 255), rr.center, spec["range"], 1)
         # night tint
         if w.phase == "night":
-            dark = pygame.Surface((VIEW_W, VIEW_H), pygame.SRCALPHA)
+            dark = pygame.Surface((VW, VH), pygame.SRCALPHA)
             dark.fill((10, 15, 50, 110))
-            scr.blit(dark, (0, S.TOP_BAR))
-        scr.set_clip(None)
+            scr.blit(dark, (0, 0))
 
     def bar(self, x, y, wd, frac, color):
         pygame.draw.rect(self.screen, (20, 20, 20), (x - 1, y - 1, wd + 2, 5))
@@ -321,28 +390,37 @@ class Game:
         self.text(label, (PANEL_X - 190, 8), self.f, c)
         pygame.draw.rect(scr, (20, 20, 20), (PANEL_X - 120, 11, 100, 12))
         pygame.draw.rect(scr, c, (PANEL_X - 120, 11, int(100 * frac), 12))
-        sp = f"x{SPEEDS[self.speed_i]}" + ("  PAUSED" if self.paused else "")
-        self.text(sp, (PANEL_X - 5, 8), self.f, COL["dim"]).move_ip(0, 0)
+        # zoom and speed controls
+        self.text(f"Zoom {int(self.zoom * 100)}%", (PANEL_X - 330, 8), self.fs, COL["dim"])
+        self.button((PANEL_X - 254, 6, 22, 22), "-", lambda: self.set_zoom(self.zoom / 1.25), True, "Zoom out (- or mouse wheel)")
+        self.button((PANEL_X - 229, 6, 22, 22), "+", lambda: self.set_zoom(self.zoom * 1.25), True, "Zoom in (+ or mouse wheel)")
+        self.button((PANEL_X + 6, 5, 38, 24), "II", lambda: setattr(self, "paused", not self.paused), True,
+                    "Pause (P)", selected=self.paused, font=self.fs)
+        for i, sp in enumerate(SPEEDS):
+            self.button((PANEL_X + 48 + i * 44, 5, 40, 24), f"x{sp}", lambda i=i: self.set_speed(i), True,
+                        "Game speed (TAB cycles)", selected=(self.speed_i == i and not self.paused), font=self.fs)
 
         # bottom build bar
         by = S.SCREEN_H - S.BOTTOM_BAR
         pygame.draw.rect(scr, COL["ui"], (0, by, S.SCREEN_W, S.BOTTOM_BAR))
-        bw = (PANEL_X - 20) // len(S.BUILDINGS)
-        for i, (k, spec) in enumerate(sorted(S.BUILDINGS.items(), key=lambda kv: kv[1]["key"])):
+        per_row = (len(S.BUILDINGS) + 1) // 2
+        bw = (PANEL_X - 20) // per_row
+        bh = (S.BOTTOM_BAR - 12) // 2
+        for i, (k, spec) in enumerate(S.BUILDINGS.items()):
             locked = spec["tier"] > w.tier
             afford = w.can_afford(spec["cost"])
-            rect = (10 + i * bw, by + 6, bw - 6, S.BOTTOM_BAR - 12)
+            rect = (10 + (i % per_row) * bw, by + 4 + (i // per_row) * (bh + 4), bw - 6, bh)
             def cb(k=k):
                 self.sel = None if self.sel == k else k
             self.button(rect, "", cb, not locked, f"{spec['name']}: {spec['desc']}", selected=(self.sel == k))
             rr = pygame.Rect(rect)
             tc = COL["dim"] if locked else COL["text"]
-            self.text(f"{spec['key']} {spec['name']}", (rr.x + 6, rr.y + 5), self.fs, tc)
+            self.text(f"{spec['key']} {spec['name']}", (rr.x + 6, rr.y + 3), self.fs, tc)
             if locked:
-                self.text(f"needs {S.TIERS[spec['tier']]['name']}", (rr.x + 6, rr.y + 24), self.fs, COL["bad"])
+                self.text(f"needs {S.TIERS[spec['tier']]['name']}", (rr.x + 6, rr.y + 20), self.fs, COL["bad"])
             else:
                 cs = " ".join(f"{v}{k[0]}" for k, v in spec["cost"].items())
-                self.text(cs, (rr.x + 6, rr.y + 24), self.fs, COL["good"] if afford else COL["bad"])
+                self.text(cs, (rr.x + 6, rr.y + 20), self.fs, COL["good"] if afford else COL["bad"])
             pygame.draw.rect(scr, spec["color"], (rr.right - 22, rr.y + 6, 14, 14))
 
         # right panel
@@ -372,12 +450,16 @@ class Game:
         counts = {j: sum(1 for s in w.settlers if s.job == j) for j in S.JOBS}
         idle = sum(1 for s in w.settlers if s.job == "idle")
         for j in S.JOBS:
-            pygame.draw.circle(scr, S.JOB_COLORS[j], (PANEL_X + 18, y + 11), 5)
-            self.text(f"{JOB_LABEL[j]}", (PANEL_X + 30, y + 3), self.f)
-            self.text(f"{counts[j]}/{w.quota[j]}", (PANEL_X + 135, y + 3), self.f, COL["gold"])
-            self.button((PANEL_X + 175, y, 22, 22), "-", lambda j=j: w.set_quota(j, -1), True, "", font=self.f)
-            self.button((PANEL_X + 200, y, 22, 22), "+", lambda j=j: w.set_quota(j, 1), True, "", font=self.f)
-            y += 27
+            locked = w.job_cap(j) == 0
+            pygame.draw.circle(scr, S.JOB_COLORS[j], (PANEL_X + 18, y + 10), 5)
+            self.text(f"{JOB_LABEL[j]}", (PANEL_X + 30, y + 2), self.f, COL["dim"] if locked else COL["text"])
+            self.text(f"{counts[j]}/{w.quota[j]}", (PANEL_X + 135, y + 2), self.f, COL["dim"] if locked else COL["gold"])
+            tip = JOB_TIP[j]
+            self.button((PANEL_X + 175, y, 22, 20), "-", lambda j=j: w.set_quota(j, -1), True, tip, font=self.f)
+            self.button((PANEL_X + 200, y, 22, 20), "+", lambda j=j: w.set_quota(j, 1), True, tip, font=self.f)
+            if pygame.Rect(PANEL_X + 8, y, 165, 20).collidepoint(self.mouse_pos()):
+                self.tooltip = tip
+            y += 23
         self.text(f"Idle: {idle}   Guard slots: {w.guard_slots}", (PANEL_X + 12, y + 2), self.fs, COL["dim"])
         y += 16
         nsites = len(w.sites())
@@ -441,11 +523,13 @@ class Game:
                 "Survive nightly raids: looters, rebels, warbands and finally armies.", "",
                 "WASD / arrows  move your leader (auto-attacks nearby foes)",
                 "SPACE (hold)   gather from nearby trees, rocks, berries",
-                "1-9 or click   pick a building, click the map to place a site, right-click to remove",
+                "1-9, 0, B, F, C  pick a building, click the map to place a site, right-click to remove",
                 "Builders       construct sites and repair damage. Hold SPACE at a site to build it yourself",
                 "Walls          drag with the mouse to paint a line",
-                "Jobs panel     set how many woodcutters, builders, masons, farmers and guards you want",
-                "U              upgrade the settlement   TAB speed   P pause   H help", "",
+                "Jobs panel     set how many of each job you want (hover a job to see what it does)",
+                "Hunters, smiths, archers and healers need a lodge, forge, archery range or chapel",
+                "Mouse wheel or +/-  zoom     TAB or the x1-x8 buttons  game speed",
+                "U              upgrade the settlement   P pause   H help", "",
                 "Settlers need housing (huts) and eat 2 food each dawn. Starved settlers leave.",
                 "Reach Castle and survive until dawn to win.  Lose the hall and it's over.", "",
                 "Press any key to begin"])

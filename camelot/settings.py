@@ -136,3 +136,17 @@ SETTLER_NAMES = (
     "Joan Kay Leofric Lyra Mabel Merrin Nell Osric Percy Quinn Rowan Sabine Tamsin Ulric Wat Wynn Yara "
     "Agnes Bors Ector Isolde Lamorak Lionel Lynet Maud Orla Piers Rhys Tristan Una Wulf"
 ).split()
+
+# ---- Personality & relationships (background simulation, see camelot/social.py) ----
+TRAITS = ("bravery", "diligence", "sociability", "temper", "loyalty", "curiosity")
+QUIRKS = ("early riser", "storyteller", "glutton", "pious", "greedy", "gentle", "stubborn", "homesick",
+          "jester", "worrier", "dreamer", "stern")
+SOCIAL_TICK = 1.0          # seconds between social updates
+SOCIAL_RANGE = 70          # settlers closer than this can interact
+KIN_CHANCE = 0.25          # chance a newcomer is kin of someone already here
+FRIEND_AT = 40             # affinity thresholds (-100..100)
+CLOSE_FRIEND_AT = 70
+PARTNER_AT = 75
+RIVAL_AT = -40
+GRIEF_DECAY = 0.5          # grief points lost per second
+MEMORY_LEN = 8             # remembered events per settler

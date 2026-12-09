@@ -23,5 +23,6 @@ Gather -> build huts so settlers arrive (and feed them) -> upgrade Camp > Townsh
 ## Layout
 - camelot/settings.py: every tunable number (costs, tiers, enemies)
 - camelot/sim.py: game simulation, no graphics
+- camelot/social.py: settler personalities, moods and relationships (background; only famine departures use it so far)
 - main.py: pygame rendering and input
 - selftest.py: headless bot run for balance checks; smoke_ui.py: render check

@@ -3,6 +3,7 @@ import math
 import random
 
 from . import settings as S
+from .social import Society
 
 
 def dist(ax, ay, bx, by):
@@ -62,7 +63,13 @@ class Node:
 
 
 class Settler:
+    _next_id = 1
+
     def __init__(self, x, y, name):
+        self.id = Settler._next_id
+        Settler._next_id += 1
+        self.mind = None        # personality and relationships, set by Society.on_join
+        self.kin_of = None
         self.x, self.y = x, y
         self.name = name
         self.job = "idle"
@@ -200,6 +207,7 @@ class World:
         self.quota = {j: 0 for j in S.JOBS}
         self.quota.update(woodcutter=1, builder=1)
         self.builders = Builder(self)
+        self.society = Society(self)
         self.time = 0.0
         self.phase = "day"
         self.phase_t = 0.0
@@ -443,6 +451,7 @@ class World:
         s = Settler(x, y, name)
         self.settlers.append(s)
         self.stats["settlers"] += 1
+        s.kin_of = self.society.on_join(s)
         return s
 
     def arrival_interval(self):
@@ -925,9 +934,12 @@ class World:
             short = eaten - self.res["food"]
             self.res["food"] = 0
             leave = max(1, short // S.FOOD_PER_SETTLER)
-            for _ in range(min(leave, len(self.settlers))):
-                s = self.settlers.pop(self.rng.randrange(len(self.settlers)))
+            # the unhappiest leave first
+            order = sorted(self.settlers, key=lambda o: o.mind.mood + self.rng.uniform(0, 15))
+            for s in order[:min(leave, len(self.settlers))]:
+                self.settlers.remove(s)
                 self.free_settler(s)
+                self.society.on_leave(s)
                 self.stats["lost"] += 1
             self.say(f"Famine! {leave} settler(s) left in the night.", "bad")
         if self.tier == len(S.TIERS) - 1 and self.stats["raids"] > 0:
@@ -966,7 +978,8 @@ class World:
                 a = self.rng.random() * math.tau
                 s = self.add_settler(self.hall.x + math.cos(a) * (self.radius + 160),
                                      self.hall.y + math.sin(a) * (self.radius + 160))
-                self.say(f"{s.name} has come to join you.", "good")
+                kin = s.kin_of.name if s.kin_of else None
+                self.say(f"{s.name} has come to join you" + (f", kin of {kin}." if kin else "."), "good")
         # jobs
         self.assign_t -= dt
         if self.assign_t <= 0:
@@ -978,6 +991,7 @@ class World:
         for e in list(self.enemies):
             self.update_enemy(e, dt)
         self.update_towers(dt)
+        self.society.update(dt)
         # regrow berries
         for n in self.nodes:
             if n.kind == "berry" and n.amount <= 0:
@@ -988,6 +1002,7 @@ class World:
         for s in [s for s in self.settlers if not s.alive]:
             self.settlers.remove(s)
             self.free_settler(s)
+            self.society.on_leave(s, died=True)
             self.stats["lost"] += 1
             self.say(f"{s.name} has fallen.", "bad")
         self.enemies = [e for e in self.enemies if e.alive]

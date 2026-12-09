@@ -5,6 +5,7 @@ import random
 from . import settings as S
 from .social import Society
 from .steward import Steward
+from .tech import Tech
 from .trade import Trade
 
 
@@ -215,6 +216,7 @@ class World:
         self.society = Society(self)
         self.steward = Steward(self)
         self.trade = Trade(self)
+        self.tech = Tech(self)
         self.time = 0.0
         self.phase = "day"
         self.phase_t = 0.0
@@ -279,7 +281,77 @@ class World:
 
     @property
     def housing(self):
-        return self.tier_spec["housing"] + 3 * self.count("hut")
+        return self.tier_spec["housing"] + 3 * self.count("hut") + (4 if self.has("charter") else 0)
+
+    # ------------------------------------------------------------ tech effects
+    def has(self, tid):
+        return self.tech.has(tid)
+
+    def gather_time(self, res, base=None):
+        t = S.GATHER_TIME[res] if base is None else base
+        if (res == "wood" and self.has("axes")) or (res == "stone" and self.has("quarry")):
+            t *= 0.7
+        return t
+
+    @property
+    def carry_max(self):
+        return 8 if self.has("baskets") else S.CARRY
+
+    def build_cost(self, kind):
+        cost = S.BUILDINGS[kind]["cost"]
+        if not self.has("guilds"):
+            return cost
+        return {k: max(1, round(v * 0.8)) for k, v in cost.items()}
+
+    @property
+    def farm_time(self):
+        return S.FARM_TIME * (0.6 if self.has("rotation") else 1.0)
+
+    def slots(self, kind):
+        if kind == "farm" and self.has("plough"):
+            return 3
+        return S.BUILDINGS[kind].get("workers", 2)
+
+    @property
+    def upkeep(self):
+        """Food eaten at dawn."""
+        n = S.FOOD_PER_SETTLER * self.pop
+        return math.ceil(n * 0.75) if self.has("smoking") else n
+
+    @property
+    def guard_mult(self):
+        return 1.3 if self.has("spears") else 1.0
+
+    @property
+    def shot_mult(self):
+        return 1.3 if self.has("fletching") else 1.0
+
+    @property
+    def shot_reach(self):
+        return 40 if self.has("fletching") else 0
+
+    @property
+    def drill_hp(self):
+        return 1.4 if self.has("drills") else 1.0
+
+    @property
+    def hall_mult(self):
+        return 1.25 if self.has("masonry") else 1.0
+
+    def on_tech(self, tid):
+        """One-off changes when a tech is learned (the rest are read live through has())."""
+        if tid == "masonry":
+            for b in self.buildings:
+                m = 1.25 if b is self.hall else 1.5
+                b.max_hp *= m
+                b.hp *= m
+        elif tid == "chivalry":
+            L = self.leader
+            frac = L.hp / L.max_hp
+            L.max_hp = 200
+            if L.alive:
+                L.hp = L.max_hp * frac
+        self.fx("ring", x=self.hall.x, y=self.hall.y, r=120, ttl=0.8)
 
     @property
     def pop(self):
@@ -287,7 +359,8 @@ class World:
 
     @property
     def guard_slots(self):
-        return S.GUARD_BASE_SLOTS + S.BARRACKS_SLOTS * self.count("barracks") + 2 * self.tier
+        return (S.GUARD_BASE_SLOTS + S.BARRACKS_SLOTS * self.count("barracks") + 2 * self.tier
+                + (2 if self.has("drills") else 0))
 
     def job_cap(self, job):
         """Most settlers a job can take: guards by guard slots, building jobs by their buildings."""
@@ -339,7 +412,7 @@ class World:
         spec = S.BUILDINGS[kind]
         if spec["tier"] > self.tier:
             return "Needs " + S.TIERS[spec["tier"]]["name"]
-        if not self.can_afford(spec["cost"]):
+        if not self.can_afford(self.build_cost(kind)):
             return "Not enough resources"
         if dist(x, y, self.hall.x, self.hall.y) > self.radius:
             return "Too far from the hall"
@@ -372,8 +445,14 @@ class World:
         err = self.placement_error(kind, x, y)
         if err:
             return err
-        self.pay(S.BUILDINGS[kind]["cost"])
-        self.buildings.append(Building(kind, x, y, site=True))
+        cost = self.build_cost(kind)
+        self.pay(cost)
+        b = Building(kind, x, y, site=True)
+        b.paid = cost
+        if self.has("masonry"):
+            b.max_hp *= 1.5
+            b.hp *= 1.5
+        self.buildings.append(b)
         self.fx("puff", x=x, y=y)
         return None
 
@@ -381,7 +460,7 @@ class World:
         """Push a construction site forward; finishes it when the work is done."""
         if b.built:
             return
-        step = min(amount, b.work - b.progress)
+        step = min(amount * (1.5 if self.has("guilds") else 1.0), b.work - b.progress)
         b.progress += step
         b.hp = min(b.max_hp, b.hp + b.max_hp * (1 - S.SITE_START_HP) * step / b.work)
         if b.progress >= b.work - 1e-6:
@@ -400,7 +479,7 @@ class World:
     def demolish(self, b):
         if b is self.hall or b not in self.buildings:
             return
-        cost = S.BUILDINGS[b.kind]["cost"]
+        cost = getattr(b, "paid", None) or S.BUILDINGS[b.kind]["cost"]
         for k, v in cost.items():
             # cancelling an unfinished site gives everything back
             self.res[k] += v if not b.built else v // 2
@@ -424,7 +503,10 @@ class World:
     def upgrade_cost(self):
         if self.tier + 1 >= len(S.TIERS):
             return None
-        return S.TIERS[self.tier + 1]["cost"]
+        cost = S.TIERS[self.tier + 1]["cost"]
+        if self.has("charter"):
+            return {k: round(v * 0.75) for k, v in cost.items()}
+        return cost
 
     def upgrade_error(self):
         nxt = self.upgrade_cost()
@@ -444,8 +526,8 @@ class World:
         self.pay(self.upgrade_cost())
         self.tier += 1
         spec = self.tier_spec
-        self.hall.max_hp = spec["hall_hp"]
-        self.hall.hp = spec["hall_hp"]
+        self.hall.max_hp = spec["hall_hp"] * self.hall_mult
+        self.hall.hp = self.hall.max_hp
         self.hall.w, self.hall.h = 96 + 14 * self.tier, 80 + 12 * self.tier
         self.say(f"Your settlement is now a {spec['name']}!", "good")
         self.fx("ring", x=self.hall.x, y=self.hall.y, r=spec["radius"], ttl=1.2)
@@ -470,7 +552,7 @@ class World:
 
     def arrival_interval(self):
         v = S.ARRIVAL_BASE - 3.0 * self.tier - 5.0 * self.count("tavern")
-        return max(S.ARRIVAL_MIN, v)
+        return max(S.ARRIVAL_MIN, v) * (0.75 if self.has("tales") else 1.0)
 
     def job_fit(self, s, job):
         """How well a settler suits a job, from their personality."""
@@ -577,7 +659,7 @@ class World:
         self.move(s, *s.wander, S.SETTLER_SPEED * 0.5, dt)
 
     def update_gatherer(self, s, res, dt):
-        if s.carry >= S.CARRY or (s.carry > 0 and s.target is None and s.timer < 0):
+        if s.carry >= self.carry_max or (s.carry > 0 and s.target is None and s.timer < 0):
             drop = self.nearest_dropoff(s.x, s.y)
             if self.move(s, drop.x, drop.y + drop.h / 2 + 6, S.SETTLER_SPEED, dt):
                 self.res[res] += s.carry
@@ -597,7 +679,7 @@ class World:
                 return
         if self.move(s, node.x, node.y, S.SETTLER_SPEED, dt) or dist(s.x, s.y, node.x, node.y) < node.radius + 6:
             s.timer += dt
-            if s.timer >= S.GATHER_TIME[res]:
+            if s.timer >= self.gather_time(res):
                 s.timer = 0
                 node.amount -= 1
                 s.carry += 1
@@ -608,7 +690,7 @@ class World:
 
     def deplete(self, node):
         if node.kind == "berry":
-            node.regrow = S.NODE_SPECS["berry"]["regrow"] * node.max_amount
+            node.regrow = S.NODE_SPECS["berry"]["regrow"] * node.max_amount * (0.5 if self.has("snares") else 1.0)
         else:
             self.nodes.remove(node)
             self.fx("puff", x=node.x, y=node.y)
@@ -617,7 +699,7 @@ class World:
         """The finished building of this kind the settler works at, claiming a free slot if needed."""
         b = s.target if isinstance(s.target, Building) and s.target in self.buildings else None
         if b is None:
-            slots = S.BUILDINGS[kind].get("workers", 2)
+            slots = self.slots(kind)
             for c in self.buildings:
                 if c.kind == kind and c.built and len(c.workers) < slots:
                     c.workers.append(s)
@@ -626,18 +708,21 @@ class World:
         return b
 
     def work_spot(self, b, s):
-        """Where a worker stands: left or right of the building's front."""
+        """Where a worker stands: spread along the building's front."""
         i = b.workers.index(s) if s in b.workers else 0
-        return b.x + (-14 if i == 0 else 14), b.y + b.h / 2 + 8
+        n = max(2, len(b.workers))
+        return b.x + (i - (n - 1) / 2) * (28 / (n - 1)), b.y + b.h / 2 + 8
 
     def update_farmer(self, s, dt):
         farm = self.workplace(s, "farm")
         if farm is None:
             self.update_gatherer(s, "food", dt)
             return
-        if self.move(s, farm.x + (-14 if farm.workers.index(s) == 0 else 14), farm.y, S.SETTLER_SPEED, dt):
+        i, n = farm.workers.index(s), max(2, len(farm.workers))
+        fx = farm.x + (i - (n - 1) / 2) * (28 / (n - 1)) * (1.4 if n > 2 else 1.0)
+        if self.move(s, fx, farm.y, S.SETTLER_SPEED, dt):
             s.timer += dt
-            if s.timer >= S.FARM_TIME:
+            if s.timer >= self.farm_time:
                 s.timer = 0
                 self.res["food"] += 1
                 self.fx("text", x=s.x, y=s.y - 14, text="+1 food", color=(230, 200, 80), ttl=0.8)
@@ -661,7 +746,7 @@ class World:
             s.timer += dt
             if s.timer >= S.HUNT_TIME:
                 s.timer = 0
-                s.carry, s.carry_res = S.HUNT_FOOD, "food"
+                s.carry, s.carry_res = S.HUNT_FOOD + (2 if self.has("snares") else 0), "food"
                 s.phase = "back"
         elif s.phase == "back":
             if self.move(s, *self.work_spot(lodge, s), S.SETTLER_SPEED, dt):
@@ -684,16 +769,17 @@ class World:
                 self.fx("hammer", x=s.x, y=s.y - 8, ttl=0.2)
 
     def update_archer(self, s, dt):
-        if s.max_hp != S.ARCHER_HP:
-            s.hp = S.ARCHER_HP * s.hp / s.max_hp
-            s.max_hp = S.ARCHER_HP
+        ahp = S.ARCHER_HP * self.drill_hp
+        if s.max_hp != ahp:
+            s.hp = ahp * s.hp / s.max_hp
+            s.max_hp = ahp
         foe = self.nearest_enemy(s.x, s.y, 320)
         if foe:
-            if dist(s.x, s.y, foe.x, foe.y) <= S.ARCHER_RANGE:
+            if dist(s.x, s.y, foe.x, foe.y) <= S.ARCHER_RANGE + self.shot_reach:
                 if s.cooldown <= 0:
                     s.cooldown = S.ARCHER_COOLDOWN
                     self.fx("shot", x=s.x, y=s.y - 8, x2=foe.x, y2=foe.y, ttl=0.12)
-                    self.hit_enemy(foe, S.ARCHER_DAMAGE * self.arms_bonus, s.x, s.y)
+                    self.hit_enemy(foe, S.ARCHER_DAMAGE * self.arms_bonus * self.shot_mult, s.x, s.y)
             else:
                 self.move(s, foe.x, foe.y, S.SETTLER_SPEED, dt)
             return
@@ -730,16 +816,17 @@ class World:
 
     def update_guard(self, s, dt):
         bonus = S.BARRACKS_BONUS if self.count("barracks") else 1.0
-        if s.max_hp != S.GUARD_HP * bonus:
+        ghp = S.GUARD_HP * bonus * self.drill_hp
+        if s.max_hp != ghp:
             frac = s.hp / s.max_hp
-            s.max_hp = S.GUARD_HP * bonus
+            s.max_hp = ghp
             s.hp = s.max_hp * frac
         foe = self.nearest_enemy(s.x, s.y, 230)
         if foe:
             if dist(s.x, s.y, foe.x, foe.y) <= foe.radius + 16:
                 if s.cooldown <= 0:
                     s.cooldown = S.GUARD_COOLDOWN
-                    self.hit_enemy(foe, S.GUARD_DAMAGE * bonus * self.arms_bonus, s.x, s.y)
+                    self.hit_enemy(foe, S.GUARD_DAMAGE * bonus * self.arms_bonus * self.guard_mult, s.x, s.y)
             else:
                 self.move(s, foe.x, foe.y, S.SETTLER_SPEED * 1.1, dt)
             return
@@ -930,7 +1017,7 @@ class World:
         foe = self.nearest_enemy(L.x, L.y, 52)
         if foe and L.cooldown <= 0:
             L.cooldown = S.LEADER_COOLDOWN
-            self.hit_enemy(foe, S.LEADER_DAMAGE, L.x, L.y)
+            self.hit_enemy(foe, S.LEADER_DAMAGE * (1.5 if self.has("chivalry") else 1.0), L.x, L.y)
         elif act and not foe:
             site = None
             for b in self.sites():
@@ -953,7 +1040,7 @@ class World:
                         node, bd = nd, d
             if node:
                 L.gather_t += dt
-                if L.gather_t >= S.LEADER_GATHER_TIME:
+                if L.gather_t >= self.gather_time(node.resource, S.LEADER_GATHER_TIME):
                     L.gather_t = 0
                     node.amount -= 1
                     self.res[node.resource] += 1
@@ -1022,19 +1109,21 @@ class World:
             if b.cooldown > 0:
                 continue
             spec = S.BUILDINGS["tower"]
-            foe = self.nearest_enemy(b.x, b.y, spec["range"])
+            foe = self.nearest_enemy(b.x, b.y, spec["range"] + self.shot_reach)
             if foe:
                 b.cooldown = spec["rate"]
                 self.fx("shot", x=b.x, y=b.y - 14, x2=foe.x, y2=foe.y, ttl=0.12)
-                self.hit_enemy(foe, spec["damage"] * self.arms_bonus, b.x, b.y)
+                self.hit_enemy(foe, spec["damage"] * self.arms_bonus * self.shot_mult, b.x, b.y)
 
     # ------------------------------------------------------------ main step
     def dawn(self):
         self.day += 1
         self.phase, self.phase_t = "day", 0.0
         self.trade.dawn()
-        eaten = S.FOOD_PER_SETTLER * self.pop
+        eaten = self.upkeep
         gold = S.TAX_PER_SETTLER * self.pop + self.pop * self.count("market")
+        if self.has("coinage"):
+            gold += self.pop
         self.res["gold"] += gold
         if self.res["food"] >= eaten:
             self.res["food"] -= eaten
@@ -1104,6 +1193,7 @@ class World:
         self.watchdog(dt)
         self.trade.update(dt)
         self.steward.update(dt)
+        self.tech.update(dt)
         # regrow berries
         for n in self.nodes:
             if n.kind == "berry" and n.amount <= 0:
@@ -1125,7 +1215,7 @@ class World:
             else:
                 self.remove_building(b)
         if not self.leader.alive and self.leader.respawn <= 0 and self.leader.hp <= 0:
-            self.leader.respawn = S.LEADER_RESPAWN
+            self.leader.respawn = 5.0 if self.has("chivalry") else S.LEADER_RESPAWN
             self.say("You have fallen! Your people carry you home...", "bad")
         for f in self.effects:
             f["t"] += dt

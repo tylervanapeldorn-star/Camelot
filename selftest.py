@@ -1,7 +1,8 @@
 """Headless balance check: the colony runs itself and we print how it went.
-Usage: python selftest.py [seconds] [seed] [--manual]
+Usage: python selftest.py [seconds] [seed] [--manual] [--no-tech]
 By default the built-in steward manages jobs and building (only the hall upgrade is pressed here).
---manual turns the steward off and uses the scripted bot below instead."""
+--manual turns the steward off and uses the scripted bot below instead.
+Unless --no-tech, the first tech that can be started is researched whenever nothing is."""
 import sys
 from camelot import settings as S
 from camelot.sim import World
@@ -82,6 +83,10 @@ def main():
                 bot(w)
             elif not w.upgrade_error():
                 w.upgrade()
+            if "--no-tech" not in sys.argv and not w.tech.current:
+                tid = next((t for t in S.TECHS if w.tech.error(t) is None), None)
+                if tid:
+                    w.tech.start(tid)
             nxt += 2
         # leader auto-gather near hall: teleport-free simple behaviour (stand still, fight)
         w.update(dt, (0, 0), False)
@@ -89,7 +94,8 @@ def main():
         if int(t) % 120 == 0 and abs(t - round(t)) < dt:
             print(f"t={int(t):5d} day={w.day:2d} {S.TIERS[w.tier]['name']:10s} pop={w.pop:2d}/{w.housing:2d} "
                   f"res={w.res} enemies={len(w.enemies)} hallhp={int(w.hall.hp)}")
-    print("RESULT:", w.state, "day", w.day, "tier", S.TIERS[w.tier]["name"], "stats", w.stats)
+    print("RESULT:", w.state, "day", w.day, "tier", S.TIERS[w.tier]["name"], "stats", w.stats,
+          "techs", len(w.tech.done))
 
 if __name__ == "__main__":
     main()

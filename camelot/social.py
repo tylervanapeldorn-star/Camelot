@@ -151,7 +151,7 @@ class Society:
     def compute_mood(self, s):
         w, m = self.w, s.mind
         mood = 50.0
-        mood += 10 if w.res["food"] >= S.FOOD_PER_SETTLER * w.pop else -15
+        mood += 10 if w.res["food"] >= w.upkeep else -15
         mood += -10 if w.pop > w.housing else 0
         mood += 10 if s.job == m.likes else (-10 if s.job == m.dislikes else 0)
         nf = sum(1 for b in m.bonds.values() if b.affinity >= S.FRIEND_AT)

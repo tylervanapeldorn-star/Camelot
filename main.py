@@ -15,6 +15,8 @@ COL = dict(grass=(74, 110, 62), grass2=(68, 103, 57), ui=(30, 28, 34), ui2=(46, 
 RES_COL = dict(wood=(170, 120, 70), stone=(170, 170, 185), food=(220, 190, 80), gold=(240, 205, 80),
                crowns=(200, 215, 235))
 TRADE_RECT = pygame.Rect(170, 150, 560, 330)
+TECH_RECT = pygame.Rect(14, 44, 1022, 580)
+BRANCH_COL = [(150, 110, 60), (150, 160, 60), (170, 70, 60), (90, 110, 170)]
 JOB_LABEL = dict(woodcutter="Woodcutters", builder="Builders", mason="Masons", farmer="Farmers", guard="Guards",
                  hunter="Hunters", smith="Smiths", archer="Archers", healer="Healers")
 JOB_TIP = dict(woodcutter="Cut trees for wood", builder="Build sites, repair damage, else cut wood",
@@ -52,6 +54,7 @@ class Game:
         self.help = True
         self.trading = False     # trade window open
         self.trade_i = 0         # which neighbour the window shows
+        self.teching = False     # tech tree open (pauses the game)
         self.msg = ("", 0)
         self.painting = False
         self.buttons = []        # (rect, callback, tooltip)
@@ -113,6 +116,12 @@ class Game:
             if ev.key == pygame.K_ESCAPE:
                 self.sel = None
                 self.trading = False
+                self.teching = False
+            elif ev.key == pygame.K_k:
+                self.teching = not self.teching
+                self.trading = False
+            elif self.teching and ev.key not in (pygame.K_p, pygame.K_h):
+                return
             elif ev.key == pygame.K_t:
                 if w.trade.partners():
                     self.trading = not self.trading
@@ -154,12 +163,20 @@ class Game:
                     if rect.collidepoint(mx, my):
                         cb()
                         return
+                if self.teching:
+                    return
                 if self.trading and TRADE_RECT.collidepoint(mx, my):
                     return
                 if self.sel and self.in_view(mx, my):
                     self.try_place(mx, my)
                     self.painting = bool(S.BUILDINGS[self.sel].get("wall"))
             elif ev.button == 3:
+                if self.teching:
+                    cur = w.tech.current
+                    if cur and self.tech_box(cur).collidepoint(mx, my):
+                        w.tech.cancel()
+                        self.flash("Research cancelled (refunded)")
+                    return
                 if self.sel:
                     self.sel = None
                 elif self.in_view(mx, my):
@@ -184,7 +201,7 @@ class Game:
             if self.in_view(mx, my) and pygame.mouse.get_pressed()[0]:
                 wx, wy = self.to_world(mx, my)
                 self.w.build(self.sel, wx, wy)   # silently skip invalid cells while dragging
-        if not self.paused and not self.help:
+        if not self.paused and not self.help and not self.teching:
             for _ in range(SPEEDS[self.speed_i]):
                 self.w.update(dt, mv, act)
         lx, ly = self.w.leader.x, self.w.leader.y
@@ -378,7 +395,7 @@ class Game:
                 rr = gh.get_rect(center=self.to_screen(wx, wy))
                 scr.blit(gh, rr)
                 if spec.get("range"):
-                    pygame.draw.circle(scr, (255, 255, 255), rr.center, spec["range"], 1)
+                    pygame.draw.circle(scr, (255, 255, 255), rr.center, spec["range"] + self.w.shot_reach, 1)
         # night tint
         if w.phase == "night":
             dark = pygame.Surface((VW, VH), pygame.SRCALPHA)
@@ -415,7 +432,7 @@ class Game:
             x = r.right + 20
         r = self.text(f"Pop {w.pop}/{w.housing}", (x + 10, 8), self.f, COL["good"] if w.pop < w.housing else COL["dim"])
         x = r.right + 24
-        upkeep = S.FOOD_PER_SETTLER * w.pop
+        upkeep = w.upkeep
         self.text(f"Dawn upkeep: {upkeep} food", (x, 8), self.f, COL["bad"] if w.res["food"] < upkeep else COL["dim"])
         # day clock
         if w.phase == "day":
@@ -443,7 +460,8 @@ class Game:
         bh = (S.BOTTOM_BAR - 12) // 2
         for i, (k, spec) in enumerate(S.BUILDINGS.items()):
             locked = spec["tier"] > w.tier
-            afford = w.can_afford(spec["cost"])
+            cost = w.build_cost(k)
+            afford = w.can_afford(cost)
             rect = (10 + (i % per_row) * bw, by + 4 + (i // per_row) * (bh + 4), bw - 6, bh)
             def cb(k=k):
                 self.sel = None if self.sel == k else k
@@ -454,7 +472,7 @@ class Game:
             if locked:
                 self.text(f"needs {S.TIERS[spec['tier']]['name']}", (rr.x + 6, rr.y + 20), self.fs, COL["bad"])
             else:
-                cs = " ".join(f"{v}{k[0]}" for k, v in spec["cost"].items())
+                cs = " ".join(f"{v}{k[0]}" for k, v in cost.items())
                 self.text(cs, (rr.x + 6, rr.y + 20), self.fs, COL["good"] if afford else COL["bad"])
             pygame.draw.rect(scr, spec["color"], (rr.right - 22, rr.y + 6, 14, 14))
 
@@ -527,6 +545,17 @@ class Game:
                 else:
                     self.text("Tonight: quiet", (PANEL_X + 12, y), self.fs, COL["dim"])
             y += 22
+        # tech tree button with research progress
+        cur = w.tech.current
+        rr = pygame.Rect(PANEL_X + 10, y, 212, 22)
+        label = (f"[K] {S.TECHS[cur]['name']} {int(w.tech.frac * 100)}%" if cur
+                 else f"[K] Tech tree ({len(w.tech.done)}/{len(S.TECHS)})")
+        tip = f"Researching {S.TECHS[cur]['name']}: {S.TECHS[cur]['desc']}" if cur else "Research improvements for your people"
+        self.button(rr, label, lambda: setattr(self, "teching", not self.teching), True, tip,
+                    selected=self.teching, font=self.fs)
+        if cur:
+            pygame.draw.rect(scr, (120, 170, 230), (rr.x + 2, rr.bottom - 5, int((rr.w - 4) * w.tech.frac), 3))
+        y += 26
         partners = w.trade.partners()
         if partners:
             who = "Market" if w.trade.has_market else partners[0].name + " caravan"
@@ -564,6 +593,8 @@ class Game:
             self.text(self.msg[0], (PANEL_X // 2, S.TOP_BAR + 40), self.fb, COL["gold"], center=True)
         if self.trading:
             self.draw_trade()
+        if self.teching:
+            self.draw_tech()
         if self.tooltip:
             mx, my = self.mouse_pos()
             img = self.fs.render(self.tooltip, True, COL["text"])
@@ -586,6 +617,7 @@ class Game:
                 "Mouse wheel or +/-  zoom     TAB or the x1-x8 buttons  game speed",
                 "J / G          auto jobs / auto build on or off (the steward runs the colony by need)",
                 "T              trade goods for crowns, the coin every community takes (caravan or Market)",
+                "K              tech tree: research better tools, farming, weapons and laws",
                 "X              return to the hall if you get boxed in   U upgrade   P pause   H help", "",
                 "Settlers need housing (huts) and eat 2 food each dawn. Starved settlers leave.",
                 "Reach Castle and survive until dawn to win.  Lose the hall and it's over.", "",
@@ -639,6 +671,86 @@ class Game:
                   (r.x + 18, r.bottom - 26), self.fs, COL["dim"])
         self.button((r.right - 46, r.y + 12, 30, 26), "x", lambda: setattr(self, "trading", False), True, "Close (T)",
                     font=self.f)
+
+    # ---------------------------------------------------------------- tech tree
+    def tech_box(self, tid):
+        t = S.TECHS[tid]
+        return pygame.Rect(TECH_RECT.x + 130 + t["col"] * 222, TECH_RECT.y + 70 + t["branch"] * 122, 206, 108)
+
+    def wrap(self, msg, maxw, font):
+        lines, line = [], ""
+        for wd in msg.split():
+            if font.size(line + " " + wd)[0] > maxw:
+                lines.append(line)
+                line = wd
+            else:
+                line = (line + " " + wd).strip()
+        lines.append(line)
+        return lines
+
+    def draw_tech(self):
+        w, scr, T, r = self.w, self.screen, self.w.tech, TECH_RECT
+        pygame.draw.rect(scr, (22, 20, 26), r, border_radius=8)
+        pygame.draw.rect(scr, (120, 110, 90), r, 2, border_radius=8)
+        self.text("Tech tree", (r.x + 18, r.y + 14), self.fb, COL["gold"])
+        if T.current:
+            t = S.TECHS[T.current]
+            head = f"Researching {t['name']}: {math.ceil(t['time'] - T.t)}s left. Right-click it to cancel (full refund)."
+        else:
+            head = "Pick one thing to research. You pay up front and it takes game time. The game is paused while this is open."
+        self.text(head, (r.x + 150, r.y + 20), self.fs, COL["dim"])
+        self.button((r.right - 46, r.y + 12, 30, 26), "x", lambda: setattr(self, "teching", False), True, "Close (K)",
+                    font=self.f)
+        for i, name in enumerate(S.TECH_BRANCHES):
+            y = r.y + 70 + i * 122
+            lane = pygame.Surface((r.w - 24, 116), pygame.SRCALPHA)
+            lane.fill((*BRANCH_COL[i], 26))
+            scr.blit(lane, (r.x + 12, y - 4))
+            self.text(name, (r.x + 24, y + 44), self.fb, tuple(min(255, int(c * 1.4)) for c in BRANCH_COL[i]))
+        for tid, t in S.TECHS.items():
+            for req in t["req"]:
+                a, b = self.tech_box(req), self.tech_box(tid)
+                known = T.has(req)
+                pygame.draw.line(scr, (240, 205, 80) if known else (90, 87, 82), a.midright, b.midleft, 3 if known else 2)
+        mx, my = self.mouse_pos()
+        for tid, t in S.TECHS.items():
+            box = self.tech_box(tid)
+            err, done, cur = T.error(tid), T.has(tid), T.current == tid
+            avail = err is None
+            gated = not done and not cur and (t["tier"] > w.tier or any(not T.has(q) for q in t["req"]))
+            hover = box.collidepoint(mx, my)
+            fill = (90, 75, 30) if done else (40, 60, 90) if cur else (70, 80, 60) if hover and avail else (40, 37, 46)
+            edge = (240, 205, 80) if done else (120, 168, 232) if cur else (120, 210, 120) if avail else \
+                (74, 70, 82) if gated else (138, 128, 112)
+            pygame.draw.rect(scr, fill, box, border_radius=6)
+            pygame.draw.rect(scr, edge, box, 2 if (done or cur or avail) else 1, border_radius=6)
+            pygame.draw.circle(scr, tuple(int(c * 0.6) for c in BRANCH_COL[t["branch"]]), (box.x + 20, box.y + 22), 13)
+            self.text(t["name"], (box.x + 40, box.y + 10), self.f, COL["dim"] if gated else COL["text"])
+            for i, ln in enumerate(self.wrap(t["desc"], box.w - 16, self.fs)[:2]):
+                self.text(ln, (box.x + 8, box.y + 36 + i * 15), self.fs, (120, 116, 110) if gated else (210, 205, 190))
+            if done:
+                st, sc = "Known", COL["gold"]
+            elif cur:
+                st, sc = f"Researching {int(T.frac * 100)}%", (150, 190, 240)
+                pygame.draw.rect(scr, (120, 170, 230), (box.x + 8, box.bottom - 10, int((box.w - 16) * T.frac), 4))
+            elif t["tier"] > w.tier:
+                st, sc = f"Needs {S.TIERS[t['tier']]['name']}", COL["bad"]
+            elif any(not T.has(q) for q in t["req"]):
+                st, sc = "Needs " + ", ".join(S.TECHS[q]["name"] for q in t["req"] if not T.has(q)), COL["bad"]
+            else:
+                st = self.cost_str(t["cost"]) + f"   {t['time']}s"
+                sc = COL["good"] if w.can_afford(t["cost"]) else COL["bad"]
+            self.text(st, (box.x + 8, box.bottom - (28 if cur else 24)), self.fs, sc)
+            if not done and not cur:
+                def start(tid=tid):
+                    err = T.start(tid)
+                    self.flash(err or f"Researching {S.TECHS[tid]['name']}")
+                self.buttons.append((box, start, ""))
+            if hover:
+                after = (", after " + " and ".join(S.TECHS[q]["name"] for q in t["req"])) if t["req"] else ""
+                self.tooltip = f"{t['name']}: {t['desc']}. Costs {self.cost_str(t['cost'])}, takes {t['time']}s{after}."
+        self.text(f"Known {len(T.done)} of {len(S.TECHS)}.  Later techs open up as your settlement grows.",
+                  (r.x + 18, r.bottom - 22), self.fs, COL["dim"])
 
     def draw_overlay(self, lines):
         ov = pygame.Surface((S.SCREEN_W, S.SCREEN_H), pygame.SRCALPHA)

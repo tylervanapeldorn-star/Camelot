@@ -16,6 +16,7 @@ Start with nothing, grow a camp into a castle, and defend it with the people who
 - Mouse wheel or +/-: zoom. TAB or the x1/x2/x4/x8 buttons: game speed.
 - J / G: auto jobs / auto build on or off. By default a steward sets jobs from what the colony needs (food, sites, raids, wounded, wood and stone) and places the buildings it is short of. Settlers are matched to jobs by personality. Pressing a job's +/- takes over jobs by hand.
 - T: trade. Crowns are the coin every community accepts: sell goods to neighbouring communities for crowns and buy what you lack. Caravans visit by day; a Market lets you trade any time. Prices move with supply and demand, and trading improves relations. With auto build on, the steward also sells surpluses and buys shortages.
+- K: tech tree. Four branches (Industry, Farming, Warfare, Civics) of four techs each. Research one at a time: you pay up front and it takes game time; later techs need earlier ones and a bigger settlement. Right-click the one in progress to cancel it for a full refund. The game pauses while the tree is open.
 - X: return to the hall if you get boxed in. A watchdog also frees settlers and raiders who are stuck.
 - U: upgrade the settlement (always your call). P: pause. H: help. R: restart after a win or loss.
 
@@ -29,5 +30,6 @@ Gather -> build huts so settlers arrive (and feed them) -> upgrade Camp > Townsh
 - camelot/social.py: settler personalities, moods and relationships (background; only famine departures use it so far)
 - main.py: pygame rendering and input
 - camelot/trade.py: neighbouring communities, crowns, caravans and prices
+- camelot/tech.py: the tech tree (research state); the techs and their numbers are in settings.py, their effects in sim.py
 - camelot/steward.py: automatic jobs and building from the colony's needs
-- selftest.py: headless run for balance checks (steward plays; --manual uses the scripted bot); smoke_ui.py: render check
+- selftest.py: headless run for balance checks (steward plays and researches; --manual uses the scripted bot, --no-tech skips research); smoke_ui.py: render check

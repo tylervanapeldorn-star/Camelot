@@ -46,7 +46,7 @@ class Steward:
 
     def food_days(self):
         """Dawns the current food would last."""
-        upkeep = S.FOOD_PER_SETTLER * max(1, self.w.pop)
+        upkeep = max(1, self.w.upkeep)
         return self.w.res["food"] / upkeep
 
     def site_work(self):
@@ -61,7 +61,7 @@ class Steward:
                 need[k] += v
         wants = self.wants()
         if wants:
-            for k, v in S.BUILDINGS[wants[0][0]]["cost"].items():
+            for k, v in w.build_cost(wants[0][0]).items():
                 if k in need:
                     need[k] += v
         return max(0, need["wood"] - w.res["wood"]), max(0, need["stone"] - w.res["stone"])
@@ -100,7 +100,7 @@ class Steward:
         days = self.food_days()
         food_share = 0.45 if days < 1 else (0.33 if days < 3 else (0.22 if days < 6 else 0.12))
         food = math.ceil(pop * food_share)
-        give("farmer", min(food, 2 * w.count("farm")))
+        give("farmer", min(food, w.slots("farm") * w.count("farm")))
         give("hunter", food - q["farmer"])
         if food > q["farmer"] + q["hunter"]:
             give("farmer", food - q["farmer"] - q["hunter"])   # berry pickers
@@ -154,7 +154,7 @@ class Steward:
             return
         for kind, why in self.wants():
             spec = S.BUILDINGS[kind]
-            if spec["tier"] > w.tier or not w.can_afford(spec["cost"]):
+            if spec["tier"] > w.tier or not w.can_afford(w.build_cost(kind)):
                 continue
             spot = self.find_spot(kind)
             if spot and w.build(kind, *spot) is None:
@@ -165,7 +165,7 @@ class Steward:
     def keep(self):
         """How much of each good to hold on to before selling the rest."""
         w = self.w
-        need = dict(wood=150, stone=80, food=S.FOOD_PER_SETTLER * max(1, w.pop) * 4, gold=20)
+        need = dict(wood=150, stone=80, food=max(2, w.upkeep) * 4, gold=20)
         for k, v in (w.upgrade_cost() or {}).items():
             if k in need:
                 need[k] += v

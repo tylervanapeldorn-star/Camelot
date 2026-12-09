@@ -624,6 +624,9 @@ class Rivals:
             return
         if t is not None:                     # building
             if t is c:                          # the bigger great tent
+                if not c.upgrading:             # already finished (jobs are only handed out every so often)
+                    e.task = None
+                    return
                 spot = home
             elif isinstance(t, Camp):           # a war post or a hamlet
                 if not t.alive or t.built:
@@ -923,6 +926,8 @@ class Rivals:
             n.held = any(dist(n.x, n.y, c.x, c.y) < c.radius + S.CAMP_GUARD_REACH + 40 for c in live)
 
     def level_up(self, c):
+        if c.level >= len(S.CAMP_LEVELS) - 1:
+            return                              # already a fortress
         frac = c.hp / c.max_hp
         c.level += 1
         c.max_hp = float(S.CAMP_LEVELS[c.level]["hp"])

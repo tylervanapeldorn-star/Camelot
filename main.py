@@ -19,15 +19,24 @@ PICK_RECT = pygame.Rect(8, S.TOP_BAR + 22, 290, 140)
 TECH_RECT = pygame.Rect(14, 44, 1022, 580)
 BRANCH_COL = [(150, 110, 60), (150, 160, 60), (170, 70, 60), (90, 110, 170)]
 JOB_LABEL = dict(woodcutter="Woodcutters", builder="Builders", mason="Masons", farmer="Farmers", guard="Guards",
-                 hunter="Hunters", scout="Scouts", smith="Smiths", archer="Archers", healer="Healers")
+                 hunter="Hunters", scout="Scouts", baker="Bakers", innkeeper="Innkeepers",
+                 merchant="Merchants", scholar="Scholars", smith="Smiths", archer="Archers", healer="Healers")
 JOB_TIP = dict(woodcutter="Cut trees for wood", builder="Build sites, repair damage, else cut wood",
                mason="Quarry rocks for stone", farmer="Work farms (2 each), else pick berries",
                hunter="Hunt past the border for food. Needs a Hunting Lodge (2 each)",
                scout="Explore the wilds and bring home supplies and lost people. Needs a Scout Camp (2 each)",
+               baker="Bake bread: each cuts the food eaten at dawn by 8%. Needs a Bakery (2 each)",
+               innkeeper="Run the tavern: +2 cozy, and breaks there cheer people more. Needs a Tavern (1 each)",
+               merchant="Haggle: 5% better trade prices and +2 gold at dawn. Needs a Market (1 each)",
+               scholar="Study: research 30% faster each. Needs a School (2 each)",
                smith="+15% damage to guards, archers, towers. Needs a Forge (2 each)",
                guard="Fight raiders up close", archer="Shoot raiders from range. Needs an Archery Range (3 each)",
                healer="Mend wounded settlers and you. Needs a Chapel (2 each)")
 SPEEDS = [1, 2, 4, 8]
+
+
+def dist2(ax, ay, bx, by):
+    return (ax - bx) ** 2 + (ay - by) ** 2
 ZOOM_MIN, ZOOM_MAX = 0.5, 2.0
 
 
@@ -362,6 +371,14 @@ class Game:
                     pygame.draw.polygon(scr, (120, 70, 60), [(r.left, r.top), (r.right, r.top), (sx, r.top - 18)])
                     pygame.draw.line(scr, (240, 210, 90), (sx, sy - 12), (sx, sy + 8), 3)
                     pygame.draw.line(scr, (240, 210, 90), (sx - 7, sy - 5), (sx + 7, sy - 5), 3)
+                elif b.kind == "bakery":
+                    pygame.draw.polygon(scr, (150, 80, 50), [(r.left, r.top), (r.right, r.top), (sx, r.top - 14)])
+                    pygame.draw.circle(scr, (250, 150, 60) if any(o.working for o in b.workers) else (90, 60, 40), (sx, sy + 6), 7)
+                    pygame.draw.rect(scr, (110, 100, 95), (r.right - 12, r.top - 14, 7, 12))
+                elif b.kind == "school":
+                    pygame.draw.polygon(scr, (90, 70, 100), [(r.left, r.top), (r.right, r.top), (sx, r.top - 16)])
+                    pygame.draw.rect(scr, (240, 230, 200), (sx - 9, sy - 6, 18, 12))
+                    pygame.draw.line(scr, (60, 50, 40), (sx, sy - 6), (sx, sy + 6), 1)
                 elif b.kind == "scoutcamp":
                     pygame.draw.polygon(scr, (200, 175, 120), [(sx - 14, r.bottom - 6), (sx + 14, r.bottom - 6), (sx, r.top + 4)])
                     pygame.draw.line(scr, (90, 60, 30), (r.right - 8, r.bottom - 4), (r.right - 8, r.top - 10), 2)
@@ -390,17 +407,24 @@ class Game:
                     pygame.draw.circle(scr, COL["gold"], (r.left + 6 + i * 8, r.bottom - 6), 3)
             if b is self.pick:
                 pygame.draw.rect(scr, COL["gold"], r.inflate(8, 8), 2)
+            if b.built and (b.kind == "hut" or b is w.hall) and any(o.asleep and o.home is b for o in w.settlers):
+                zt = w.time * 1.5
+                for i in range(2):
+                    self.text("z", (r.right - 6 + i * 6, r.top - 12 - i * 8 - int(4 * math.sin(zt + i))), self.fs, (220, 230, 255))
             if (b.kind == "hut" or b is w.hall) and b.built and w.crowded(b):
                 self.text(f"{len(w.occupants(b))}/{w.room(b)} crowded", (sx, r.bottom + (24 if b is w.hall else 8)), self.fs, COL["bad"], center=True)
         # settlers
         for s in w.settlers:
-            if s.hidden:
+            if s.indoors:
                 continue
             sx, sy = self.to_screen(s.x, s.y)
             pygame.draw.circle(scr, (20, 20, 20), (sx, sy), 6)
             pygame.draw.circle(scr, S.JOB_COLORS[s.job], (sx, sy), 5)
             if s.carry:
                 pygame.draw.circle(scr, RES_COL[s.carry_res or "wood"], (sx + 5, sy - 5), 2)
+            if s.on_break and dist2(s.x, s.y, s.on_break[0], s.on_break[1]) < 64:
+                pygame.draw.circle(scr, (250, 250, 240), (sx + 7, sy - 14), 5)
+                pygame.draw.circle(scr, (230, 120, 90) if s.on_break[3] == "tavern" else (120, 170, 230), (sx + 7, sy - 14), 2)
             if s.loot:
                 pygame.draw.rect(scr, (170, 120, 60), (sx - 4, sy - 13, 8, 6))
                 for i in range(s.loot["people"]):
@@ -617,7 +641,8 @@ class Game:
         y += 24
         counts = {j: sum(1 for s in w.settlers if s.job == j) for j in S.JOBS}
         idle = sum(1 for s in w.settlers if s.job == "idle")
-        for j in S.JOBS:
+        shown = [j for j in S.JOBS if w.job_cap(j) > 0 or counts[j] or w.quota[j]]   # jobs without their building stay hidden
+        for j in shown:
             locked = w.job_cap(j) == 0
             pygame.draw.circle(scr, S.JOB_COLORS[j], (PANEL_X + 18, y + 10), 5)
             self.text(f"{JOB_LABEL[j]}", (PANEL_X + 30, y + 2), self.f, COL["dim"] if locked else COL["text"])
@@ -627,7 +652,12 @@ class Game:
             self.button((PANEL_X + 200, y, 22, 20), "+", lambda j=j: self.quota_click(j, 1), True, tip, font=self.f)
             if pygame.Rect(PANEL_X + 8, y, 165, 20).collidepoint(self.mouse_pos()):
                 self.tooltip = tip
-            y += 23
+            y += 22
+        if len(shown) < len(S.JOBS):
+            self.text(f"+{len(S.JOBS) - len(shown)} more jobs need their buildings", (PANEL_X + 12, y), self.fs, COL["dim"])
+            if pygame.Rect(PANEL_X + 8, y, 220, 16).collidepoint(self.mouse_pos()):
+                self.tooltip = "Locked: " + ", ".join(JOB_LABEL[j] for j in S.JOBS if j not in shown)
+            y += 18
         self.button((PANEL_X + 10, y, 212, 21), f"[G] Auto build: {'ON' if st.auto_build else 'OFF'}",
                     lambda: setattr(st, "auto_build", not st.auto_build), True,
                     "The steward places buildings the colony is short of (not walls or upgrades)",
@@ -723,12 +753,13 @@ class Game:
                 "Survive nightly raids: looters, rebels, warbands and finally armies.", "",
                 "WASD / arrows  move your leader (auto-attacks nearby foes)",
                 "SPACE (hold)   gather from nearby trees, rocks, berries",
-                "1-9, 0, L, B, F, V, N, M, C  pick a building, click the map to place it, right-click to remove",
+                "1-9, 0, L, B, F, O, I, V, N, M, C  pick a building, click the map to place it, right-click to remove",
                 "Click a building, then Y to upgrade it (3 levels). Gardens, wells and statues make it cozier",
                 "Builders       construct sites and repair damage. Hold SPACE at a site to build it yourself",
                 "Walls          drag with the mouse to paint a line",
                 "Jobs panel     set how many of each job you want (hover a job to see what it does)",
                 "Hunters, scouts, smiths, archers, healers need a lodge, scout camp, forge, range or chapel",
+                "Bakers, innkeepers, merchants, scholars work at a bakery, tavern, market or school. Folk sleep at night",
                 "Scouts roam the wilds and bring back supplies and lost people. Walk up to a find to take it yourself",
                 "Mouse wheel or +/-  zoom     TAB or the x1-x8 buttons  game speed",
                 "J / G  auto jobs / auto build     T  trade for crowns (caravan or Market)",

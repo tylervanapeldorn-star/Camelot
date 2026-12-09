@@ -28,13 +28,17 @@ class Community:
         """Relations shift prices by up to 10% either way."""
         return 0.9 + 0.2 * self.relation / 100
 
+    def merchants(self):
+        w = getattr(self, "world", None)
+        return w.merchant_mult if w is not None else 0.0
+
     def sell_price(self, good):
         """Crowns they pay you per unit."""
-        return S.BASE_PRICE[good] * self.demand[good] * self.price_factor()
+        return S.BASE_PRICE[good] * self.demand[good] * self.price_factor() * (1 + self.merchants())
 
     def buy_price(self, good):
         """Crowns you pay them per unit."""
-        return S.BASE_PRICE[good] * self.demand[good] * S.BUY_MARKUP * (2.0 - self.price_factor())
+        return S.BASE_PRICE[good] * self.demand[good] * S.BUY_MARKUP * (2.0 - self.price_factor()) * (1 - self.merchants())
 
     def lot_sell(self, good):
         return max(1, round(self.sell_price(good) * S.TRADE_LOT))
@@ -60,6 +64,8 @@ class Trade:
         base = rng.random() * math.tau
         self.communities = [Community(rng, names[i], base + i * math.tau / S.NEIGHBOUR_COUNT + rng.uniform(-0.4, 0.4))
                             for i in range(S.NEIGHBOUR_COUNT)]
+        for c in self.communities:
+            c.world = world
         self.caravan = None
         self.caravan_at = None                   # time of day the next caravan arrives
         self.ledger = []                         # (time, text), not shown in the UI

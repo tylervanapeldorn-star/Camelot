@@ -91,6 +91,10 @@ class Steward:
         if w.job_cap("healer"):
             give("healer", 2 if self.wounded() >= 3 else 1)
         give("smith", w.job_cap("smith") if pop >= 12 else 0)
+        give("innkeeper", w.job_cap("innkeeper") if pop >= 8 else 0)
+        give("baker", w.job_cap("baker") if pop >= 8 else 0)
+        give("merchant", w.job_cap("merchant") if pop >= 12 else 0)
+        give("scholar", w.job_cap("scholar") if pop >= 14 and w.tech.current else 0)
         # builders: one per ~25s of waiting work, at least one when anything waits
         work = self.site_work()
         give("builder", 0 if work <= 0 else min(max(1, pop // 4), 1 + int(work // 25)))
@@ -142,7 +146,11 @@ class Steward:
                 out.append(("range", "archers"))
             if n("tavern") < 1 + w.tier // 2:
                 out.append(("tavern", "more settlers"))
+        if w.tier >= 1 and w.pop >= 10 and n("bakery") < 1 + w.pop // 30:
+            out.append(("bakery", "bread to stretch the food"))
         if w.tier >= 2:
+            if n("school") < 1:
+                out.append(("school", "faster research"))
             if n("barracks") < 1:
                 out.append(("barracks", "more guards"))
             if n("forge") < 1:

@@ -59,7 +59,7 @@ class Tech:
     def update(self, dt):
         if not self.current:
             return
-        self.t += dt
+        self.t += dt * self.w.research_mult
         if self.t >= S.TECHS[self.current]["time"]:
             tid = self.current
             self.current, self.t = None, 0.0

@@ -37,11 +37,11 @@ BUILDINGS = {
                        color=(110, 100, 90), range=270, damage=14, rate=1.1, desc="Shoots raiders"),
     "storehouse": dict(name="Storehouse", key="5", build=12, size=(56, 44), cost=dict(wood=40, stone=10),           hp=200, tier=1,
                        color=(130, 95, 60), desc="Drop-off point for gatherers"),
-    "tavern":     dict(name="Tavern",     key="6", build=18, size=(60, 48), cost=dict(wood=70, stone=30, gold=10),  hp=200, tier=1,
+    "tavern":     dict(name="Tavern",     key="6", build=18, size=(60, 48), cost=dict(wood=70, stone=30, gold=10),  hp=200, tier=1, workers=1,
                        color=(160, 80, 50), desc="Word spreads: settlers arrive faster"),
     "barracks":   dict(name="Barracks",   key="7", build=22, size=(72, 50), cost=dict(wood=80, stone=40, gold=20),  hp=300, tier=2,
                        color=(120, 60, 60), desc="+4 guard slots, tougher guards"),
-    "market":     dict(name="Market",     key="8", build=18, size=(64, 50), cost=dict(wood=60, stone=30),           hp=200, tier=2,
+    "market":     dict(name="Market",     key="8", build=18, size=(64, 50), cost=dict(wood=60, stone=30),           hp=200, tier=2, workers=1,
                        color=(180, 140, 40), desc="+1 gold per settler each dawn"),
     "stonewall":  dict(name="Stone Wall", key="9", build=3, size=(28, 28), cost=dict(stone=6),                     hp=700, tier=3, wall=True,
                        color=(140, 140, 150), desc="Strong wall. Drag to paint"),
@@ -59,6 +59,10 @@ BUILDINGS = {
                        color=(120, 130, 140), desc="A place to meet and gossip. +4 cozy"),
     "statue":     dict(name="Statue",     key="M", build=20, size=(32, 32), cost=dict(stone=80, gold=40),       hp=400, tier=3, deco=True,
                        color=(200, 200, 190), desc="A monument to your people. +8 cozy"),
+    "bakery":     dict(name="Bakery",     key="O", build=14, size=(50, 42), cost=dict(wood=40, stone=20),         hp=180, tier=1, workers=2,
+                       color=(190, 130, 80), desc="2 bakers: bread makes the food eaten at dawn go further"),
+    "school":     dict(name="School",     key="I", build=20, size=(60, 46), cost=dict(wood=60, stone=50, gold=20), hp=220, tier=2, workers=2,
+                       color=(150, 120, 150), desc="2 scholars: research goes faster"),
     "chapel":     dict(name="Chapel",     key="C", build=24, size=(54, 62), cost=dict(wood=80, stone=120, gold=60), hp=300, tier=3,
                        color=(200, 195, 175), desc="+2 healer slots. Healers mend the wounded"),
 }
@@ -72,19 +76,20 @@ UPGRADE_COST_MULT = (0, 0, 1.5, 2.5)
 UPGRADE_DESC = dict(
     hut="+1 housing and +1 cozy a level", farm="Farmers here work 25% faster a level", palisade="+50% health a level",
     stonewall="+50% health a level", tower="+30% damage and +30 range a level",
-    storehouse="Each load dropped here brings +1 a level", tavern="Settlers arrive 4s sooner and +3 cozy a level",
-    barracks="+2 guard slots a level", market="+1 gold per 2 settlers each dawn a level", lodge="+1 hunter slot a level",
+    storehouse="Each load dropped here brings +1 a level", tavern="Settlers arrive 4s sooner, +3 cozy and +1 innkeeper a level",
+    barracks="+2 guard slots a level", market="+1 gold per 2 settlers each dawn and +1 merchant a level", lodge="+1 hunter slot a level",
     scoutcamp="+1 scout slot and scouts see 25% further a level",
     range="+2 archer slots a level", forge="+1 smith slot a level (and +1 to the smith cap)",
-    chapel="+1 healer slot, healing 30% faster and +3 cozy a level", garden="+3 cozy a level", well="+4 cozy a level",
+    chapel="+1 healer slot, healing 30% faster and +3 cozy a level", bakery="+1 baker slot a level",
+    school="+1 scholar slot a level", garden="+3 cozy a level", well="+4 cozy a level",
     statue="+8 cozy a level")
-JOB_EXTRA = dict(lodge=1, forge=1, range=2, chapel=1, scoutcamp=1)   # extra job slots per level above 1
+JOB_EXTRA = dict(lodge=1, forge=1, range=2, chapel=1, scoutcamp=1, bakery=1, school=1, tavern=1, market=1)   # extra job slots per level above 1
 
 # ---- Cozy level ------------------------------------------------------------------
 # Comfort points from homes, gathering places and decorations (x building level), plus 2 + 2 per settlement
 # tier, minus crowding, hunger and badly damaged buildings. Divided by the population (at least 4) it
 # picks a level, which changes how fast people work, how fast newcomers arrive and how happy everyone is.
-COZY_POINTS = dict(hut=1, tavern=3, chapel=3, market=2, garden=3, well=4, statue=8)
+COZY_POINTS = dict(hut=1, bakery=1, tavern=3, chapel=3, market=2, garden=3, well=4, statue=8)
 COZY_LEVELS = (
     dict(name="Bleak",   at=-99, work=0.9,  arrive=1.15, mood=-8),
     dict(name="Plain",   at=0.3, work=1.0,  arrive=1.0,  mood=0),
@@ -95,10 +100,12 @@ COZY_LEVELS = (
 )
 
 # ---- People ------------------------------------------------------------------
-JOBS = ("woodcutter", "builder", "mason", "farmer", "hunter", "scout", "smith", "guard", "archer", "healer")
+JOBS = ("woodcutter", "builder", "mason", "farmer", "hunter", "scout", "baker", "innkeeper", "merchant", "scholar",
+        "smith", "guard", "archer", "healer")
 JOB_COLORS = dict(idle=(220, 220, 200), woodcutter=(90, 170, 70), mason=(150, 150, 170),
                   farmer=(230, 200, 80), guard=(70, 120, 220), builder=(225, 130, 55),
-                  hunter=(120, 150, 60), scout=(215, 165, 95), smith=(120, 110, 120), archer=(60, 160, 170), healer=(235, 235, 245))
+                  hunter=(120, 150, 60), scout=(215, 165, 95), baker=(235, 215, 170), innkeeper=(170, 90, 60),
+                  merchant=(200, 160, 60), scholar=(140, 110, 170), smith=(120, 110, 120), archer=(60, 160, 170), healer=(235, 235, 245))
 JOB_RESOURCE = dict(woodcutter="wood", mason="stone", farmer="food")
 GATHER_TIME = dict(wood=0.7, stone=0.9, food=0.6)   # seconds per unit
 CARRY = 5
@@ -123,11 +130,30 @@ REPAIR_RATE = 10           # hp per second a builder restores when no sites are 
 BUILD_REACH = 14           # how close (to the edge) a builder must stand to work
 
 # Jobs that need a building: slots per building (the job's cap is the sum)
-JOB_SLOTS = dict(hunter=("lodge", 2), scout=("scoutcamp", 2), smith=("forge", 2), archer=("range", 3), healer=("chapel", 2))
+JOB_SLOTS = dict(hunter=("lodge", 2), scout=("scoutcamp", 2), baker=("bakery", 2), innkeeper=("tavern", 1),
+                 merchant=("market", 1), scholar=("school", 2), smith=("forge", 2), archer=("range", 3), healer=("chapel", 2))
 HUNT_TIME = 3.0            # seconds spent hunting out past the border
 HUNT_FOOD = 4              # food per trip
 SMITH_BONUS = 0.15         # damage bonus per working smith
 SMITH_MAX = 4              # most smiths that count
+# Townsfolk at their stations (World.update_station)
+BAKER_SAVE = 0.08          # each working baker cuts the food eaten at dawn by 8%...
+BAKER_MAX = 5              # ...counting this many at most
+SCHOLAR_BOOST = 0.3        # research speed per working scholar
+INNKEEPER_COZY = 2         # cozy points per working innkeeper (and taverns with one cheer visitors more)
+MERCHANT_PRICE = 0.05      # better prices per working merchant (sell higher, buy lower)...
+MERCHANT_MAX = 3
+MERCHANT_GOLD = 2          # ...and gold each dawn per merchant
+
+# Everyday life: sleep at home at night, short breaks by day at the tavern, well, market or garden
+SLEEPERS = ("idle", "woodcutter", "mason", "farmer", "hunter", "scout", "baker", "merchant", "scholar", "smith")
+BREAK_EVERY = (50, 110)    # seconds of work between breaks
+BREAK_LEN = 6.0            # seconds spent on a break
+BREAK_CHEER = 6            # mood from a break (more at a staffed tavern), fading over time
+CHEER_MAX = 15
+CHEER_DECAY = 0.08         # per second
+SPOTS = ("tavern", "well", "market", "garden", "statue")   # where people go on a break (else the hall square)
+
 # Scouts range far past the border, spot finds and bring them home (World.update_scout)
 SCOUT_SPEED = 135
 SCOUT_HP = 50
@@ -223,7 +249,7 @@ STEWARD_BUILD_EVERY = 5.0  # seconds between building reviews
 # Town plan (Steward.plan_lots): two main streets cross at the hall. Homes (and gardens, wells) stand in
 # tidy rows along the east-west street, the craft quarter lines the street north, fields the street south,
 # a square of civic buildings sits just north and south of the hall, and towers ring the border evenly.
-PLAN_ZONE = dict(hut="homes", garden="homes", well="homes", farm="fields", storehouse="crafts", lodge="crafts",
+PLAN_ZONE = dict(hut="homes", garden="homes", well="homes", farm="fields", storehouse="crafts", bakery="crafts", school="square", lodge="crafts",
                  scoutcamp="crafts", forge="crafts", range="crafts", barracks="crafts", tavern="square",
                  market="square", chapel="square", statue="square", tower="ring")
 STREET_HALF = 22           # half the width of the main streets

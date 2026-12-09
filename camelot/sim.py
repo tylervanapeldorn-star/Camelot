@@ -94,6 +94,10 @@ class Settler:
         self.target = None
         self.retarget = 0.0
         self.phase = None       # hunter/scout trip stage: None | out | hunt/search | back
+        self.asleep = False     # sleeping at home (night)
+        self.on_break = None    # (x, y, seconds left, where) while taking a break
+        self.break_t = random.uniform(*S.BREAK_EVERY)
+        self.cheer = 0.0        # mood from recent breaks, fading
         self.home = None        # the house (hut or hall) this settler's family lives in
         self.loot = None        # what a scout is bringing home: dict(res=..., people=n, kind=...)
         self.goal = None        # the find a scout is heading for
@@ -107,6 +111,11 @@ class Settler:
     @property
     def alive(self):
         return self.hp > 0
+
+    @property
+    def indoors(self):
+        """Out of sight and reach: sheltering in the hall, or asleep at home."""
+        return self.hidden or self.asleep
 
 
 class Builder:
@@ -340,6 +349,7 @@ class World:
             if b is not self.hall and b.hp < b.max_hp * 0.5 and not S.BUILDINGS.get(b.kind, {}).get("wall"):
                 pts -= 2
         pts -= S.CROWD_COZY * self.crowding()
+        pts += S.INNKEEPER_COZY * self.working("innkeeper")
         if self.res["food"] < self.upkeep:
             pts -= math.ceil(self.pop * 0.5)
         return pts
@@ -517,11 +527,22 @@ class World:
             return 3
         return S.BUILDINGS[kind].get("workers", 2)
 
+    def working(self, job):
+        return sum(1 for s in self.settlers if s.job == job and s.working)
+
     @property
     def upkeep(self):
         """Food eaten at dawn."""
-        n = S.FOOD_PER_SETTLER * self.pop
-        return math.ceil(n * 0.75) if self.has("smoking") else n
+        n = S.FOOD_PER_SETTLER * self.pop * (1 - S.BAKER_SAVE * min(S.BAKER_MAX, self.working("baker")))
+        return math.ceil(n * 0.75) if self.has("smoking") else math.ceil(n)
+
+    @property
+    def research_mult(self):
+        return 1 + S.SCHOLAR_BOOST * self.working("scholar")
+
+    @property
+    def merchant_mult(self):
+        return S.MERCHANT_PRICE * min(S.MERCHANT_MAX, self.working("merchant"))
 
     @property
     def guard_mult(self):
@@ -771,6 +792,12 @@ class World:
             fit += 2.0 * t["bravery"] + 0.5 * t["loyalty"]
         elif job in ("builder", "mason", "woodcutter", "smith"):
             fit += 1.5 * t["diligence"]
+        elif job in ("innkeeper", "merchant"):
+            fit += 1.5 * t["sociability"]
+        elif job == "scholar":
+            fit += t["curiosity"] + 0.5 * t["diligence"]
+        elif job == "baker":
+            fit += t["diligence"] + 0.5 * (1.0 - t["temper"])
         elif job in ("hunter", "scout"):
             fit += t["curiosity"] + 0.5 * t["bravery"]
         elif job == "healer":
@@ -813,6 +840,7 @@ class World:
         s.carry = 0
         s.phase = None
         s.working = False
+        s.on_break = None
         if s.goal is not None and s.goal.claimed is s:
             s.goal.claimed = None
         s.goal = None
@@ -832,6 +860,8 @@ class World:
         hall = self.hall
         enemies_near = self.nearest_enemy(s.x, s.y, 130)
         # civilians run for the hall when raiders get close
+        if s.asleep and (enemies_near or s.home not in self.buildings):
+            s.asleep = False                        # woken by raiders, or the house is gone
         if s.job not in ("guard", "archer"):
             if s.hidden:
                 if not self.nearest_enemy(hall.x, hall.y, 260):
@@ -844,8 +874,13 @@ class World:
                 else:
                     self.move(s, hall.x, hall.y, S.SETTLER_SPEED * 1.25, dt)
                 return
+        s.cheer = max(0.0, s.cheer - S.CHEER_DECAY * dt)
+        if self.daily_life(s, dt):
+            return
         if s.job == "guard":
             self.update_guard(s, dt)
+        elif s.job in ("baker", "innkeeper", "merchant", "scholar"):
+            self.update_station(s, dt)
         elif s.job == "builder":
             self.builders.update(s, dt)
         elif s.job in ("woodcutter", "mason"):
@@ -864,6 +899,78 @@ class World:
             self.update_healer(s, dt)
         else:
             self.update_idle(s, dt)
+
+    # ------------------------------------------------------------ everyday life
+    def daily_life(self, s, dt):
+        """Sleep at home at night, short breaks by day. True when that took the settler's turn."""
+        if self.phase == "night":
+            s.on_break = None
+            if s.job not in S.SLEEPERS or s.carry or s.loot or (s.job in ("hunter", "scout") and s.phase is not None):
+                return False
+            home = s.home if s.home in self.buildings else None
+            if home is None:
+                return False
+            if s.asleep:
+                return True
+            door = self.door(home)
+            if self.move(s, *door, S.SETTLER_SPEED, dt):
+                s.asleep = True
+                s.working = False
+            return True
+        if s.asleep:                                # morning: out of the door
+            s.asleep = False
+            s.break_t = self.rng.uniform(*S.BREAK_EVERY)
+        if s.on_break is not None:
+            x, y, left, where = s.on_break
+            if dist(s.x, s.y, x, y) > 6:
+                self.move(s, x, y, S.SETTLER_SPEED, dt)
+            else:
+                left -= dt
+                if left <= 0:
+                    s.on_break = None
+                    s.break_t = self.rng.uniform(*S.BREAK_EVERY)
+                    return False
+            s.on_break = (x, y, left, where)
+            return True
+        if s.job in ("guard", "archer", "healer", "innkeeper") or s.carry or s.loot or s.phase is not None:
+            return False
+        s.break_t -= dt
+        if s.break_t > 0:
+            return False
+        spots = [b for b in self.buildings if b.built and b.kind in S.SPOTS]
+        b = min(spots, key=lambda o: dist(s.x, s.y, o.x, o.y)) if spots else self.hall
+        a = self.rng.random() * math.tau
+        x, y = b.x + math.cos(a) * (b.w / 2 + 14), b.y + b.h / 2 + 10 + self.rng.uniform(-6, 6)
+        if b.kind == "tavern" and any(o.job == "innkeeper" and o.working and o.target is b for o in self.settlers):
+            s.cheer = min(S.CHEER_MAX, s.cheer + S.BREAK_CHEER * 1.5)
+        else:
+            s.cheer = min(S.CHEER_MAX, s.cheer + S.BREAK_CHEER)
+        s.working = False
+        s.on_break = (x, y, S.BREAK_LEN, b.kind)
+        return True
+
+    def door(self, b):
+        """The free side of a building to walk up to (houses stand back to back in the town plan)."""
+        for x, y in ((b.x, b.y + b.h / 2 + 6), (b.x, b.y - b.h / 2 - 6), (b.x + b.w / 2 + 6, b.y), (b.x - b.w / 2 - 6, b.y)):
+            if self.blocking(x, y, 5) is None:
+                return x, y
+        return b.x, b.y + b.h / 2 + 6
+
+    def update_station(self, s, dt):
+        """Bakers, innkeepers, merchants and scholars work at their building."""
+        kind = S.JOB_SLOTS[s.job][0]
+        b = self.workplace(s, kind)
+        s.working = False
+        if b is None:
+            self.update_idle(s, dt)
+            return
+        if self.move(s, *self.work_spot(b, s), S.SETTLER_SPEED, dt):
+            s.working = True
+            s.timer += dt
+            if s.timer >= 4.0:
+                s.timer = 0
+                if s.job == "baker":
+                    self.fx("text", x=b.x, y=b.y - b.h / 2 - 6, text="bread", color=(235, 205, 150), ttl=0.9)
 
     def update_idle(self, s, dt):
         if dist(s.x, s.y, *s.wander) < 6 or self.rng.random() < dt * 0.05:
@@ -1102,7 +1209,7 @@ class World:
     def update_healer(self, s, dt):
         hall = self.hall
         best, bd = None, self.radius + 60
-        cands = [o for o in self.settlers if o is not s and o.alive and not o.hidden and o.hp < o.max_hp]
+        cands = [o for o in self.settlers if o is not s and o.alive and not o.indoors and o.hp < o.max_hp]
         if self.leader.alive and self.leader.hp < self.leader.max_hp:
             cands.append(self.leader)
         for o in cands:
@@ -1248,7 +1355,7 @@ class World:
             return
         self.watch_t = S.STUCK_CHECK
         for e in self.settlers + self.enemies:
-            if getattr(e, "hidden", False):
+            if getattr(e, "indoors", False):
                 continue
             anchor = getattr(e, "anchor", None)
             walked = getattr(e, "walked", 0.0)
@@ -1281,12 +1388,12 @@ class World:
         if isinstance(t, Building):
             return t in self.buildings
         if isinstance(t, Settler):
-            return t.alive and not t.hidden and t in self.settlers
+            return t.alive and not getattr(t, "indoors", False) and t in self.settlers
         return t.hp > 0
 
     def pick_target(self, e):
         best, bd = None, 170
-        cands = [s for s in self.settlers if s.alive and not s.hidden]
+        cands = [s for s in self.settlers if s.alive and not s.indoors]
         if self.leader.alive:
             cands.append(self.leader)
         for c in cands:
@@ -1445,6 +1552,7 @@ class World:
             self.add_find()
         eaten = self.upkeep
         gold = S.TAX_PER_SETTLER * self.pop + self.levels("market", lambda x: int(self.pop * (1 + 0.5 * x)))
+        gold += S.MERCHANT_GOLD * self.working("merchant")
         if self.has("coinage"):
             gold += self.pop
         self.res["gold"] += gold

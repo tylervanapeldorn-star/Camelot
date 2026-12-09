@@ -161,6 +161,7 @@ class Society:
         mood += min(20, 5 * nf) - 5 * nr
         mood += 10 if any(b.partner for b in m.bonds.values()) else 0
         mood -= m.grief * 0.5
+        mood += s.cheer
         if w.phase == "night" and w.raid_info:
             mood -= 10 * (1 - m.traits["bravery"])
         return max(0.0, min(100.0, mood))
@@ -174,7 +175,7 @@ class Society:
         if self.t > 0:
             return
         self.t = S.SOCIAL_TICK
-        people = [s for s in w.settlers if not s.hidden]
+        people = [s for s in w.settlers if not s.indoors]
         for i, a in enumerate(people):
             for b in people[i + 1:]:
                 if abs(a.x - b.x) > S.SOCIAL_RANGE or abs(a.y - b.y) > S.SOCIAL_RANGE:

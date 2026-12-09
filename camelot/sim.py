@@ -301,6 +301,16 @@ class World:
         scatter("clay", 18, 350, 1500)
         scatter("iron", 22, 700, 2300)
         scatter("goldvein", 10, 1200, 2400)
+        # the middle wilds, between home and the rival camps
+        scatter("tree", 160, 1100, 2300)
+        scatter("rock", 45, 1100, 2300)
+        # the far wilds of the bigger map
+        scatter("tree", 220, 2400, 3800)
+        scatter("rock", 60, 2400, 3800)
+        scatter("berry", 30, 2400, 3800)
+        scatter("herbs", 20, 1800, 3400)
+        scatter("iron", 14, 2300, 3600)
+        scatter("goldvein", 8, 2400, 3700)
 
     def add_find(self):
         """Scatter one new find out in the wilds, away from the hall and other finds."""
@@ -368,6 +378,8 @@ class World:
             pts += self.pop // S.CLOTH_COZY          # well dressed
         if self.res["ale"] > 0:
             pts += S.ALE_COZY * self.count("tavern")  # ale on tap
+        if self.has("festivals"):
+            pts += self.pop // 6                     # feast days
         if self.res["food"] < self.upkeep:
             pts -= math.ceil(self.pop * 0.5)
         return pts
@@ -469,7 +481,8 @@ class World:
 
     @property
     def work_mult(self):
-        return self.cozy_spec["work"] * (S.TOOL_BOOST if self.res["tools"] > 0 else 1.0)
+        boost = (1.3 if self.has("toolmaking") else S.TOOL_BOOST) if self.res["tools"] > 0 else 1.0
+        return self.cozy_spec["work"] * boost
 
     # ------------------------------------------------------------ building upgrades
     def building_upgrade_cost(self, b):
@@ -527,6 +540,8 @@ class World:
         t = (S.GATHER_TIME[res] if base is None else base) / self.work_mult
         if (res == "wood" and self.has("axes")) or (res == "stone" and self.has("quarry")):
             t *= 0.7
+        if res in ("clay", "iron", "gold") and self.has("deep_mines"):
+            t *= 0.65
         return t
 
     @property
@@ -567,7 +582,7 @@ class World:
         k = s.skills.setdefault(s.job, [1, 0, 0.0])
         if k[0] >= S.SKILL_MAX and k[1] >= S.SKILL_STARS_MAX:
             return
-        k[2] += dt
+        k[2] += dt * (1.5 if self.has("schooling") else 1.0)
         need = self.skill_need(k[0], k[1])
         if k[2] < need:
             return
@@ -608,7 +623,7 @@ class World:
 
     @property
     def merchant_mult(self):
-        return S.MERCHANT_PRICE * min(S.MERCHANT_MAX, self.skilled("merchant"))
+        return S.MERCHANT_PRICE * min(S.MERCHANT_MAX, self.skilled("merchant")) + (0.15 if self.has("trade_routes") else 0.0)
 
     @property
     def guard_mult(self):
@@ -637,6 +652,11 @@ class World:
                 m = 1.25 if b is self.hall else 1.5
                 b.max_hp *= m
                 b.hp *= m
+        elif tid == "engineering":
+            for b in self.buildings:
+                if b.kind in ("tower", "outpost") or S.BUILDINGS.get(b.kind, {}).get("wall"):
+                    b.max_hp *= 1.5
+                    b.hp *= 1.5
         elif tid == "chivalry":
             L = self.leader
             frac = L.hp / L.max_hp
@@ -773,6 +793,9 @@ class World:
         if self.has("masonry"):
             b.max_hp *= 1.5
             b.hp *= 1.5
+        if self.has("engineering") and (kind in ("tower", "outpost") or S.BUILDINGS[kind].get("wall")):
+            b.max_hp *= 1.5
+            b.hp *= 1.5
         self.buildings.append(b)
         self.fx("puff", x=x, y=y)
         return None
@@ -781,7 +804,8 @@ class World:
         """Push a construction site forward; finishes it when the work is done."""
         if b.built:
             return
-        step = min(amount * (1.5 if self.has("guilds") else 1.0) * self.work_mult, b.work - b.progress)
+        step = min(amount * (1.5 if self.has("guilds") else 1.0) * (1.4 if self.has("engineering") else 1.0) * self.work_mult,
+                   b.work - b.progress)
         b.progress += step
         b.hp = min(b.max_hp, b.hp + b.max_hp * (1 - S.SITE_START_HP) * step / b.work)
         if b.progress >= b.work - 1e-6:
@@ -1102,21 +1126,29 @@ class World:
             return
         s.short = False
         s.working = True
-        s.timer += dt * self.work_mult * self.skill(s) * (1 + 0.25 * (b.level - 1))
+        s.timer += dt * self.work_mult * self.skill(s) * (1 + 0.25 * (b.level - 1)) * self.craft_mult(kind)
         if s.timer >= rec["time"]:
             s.timer = 0
             for g, v in rec["inp"].items():
                 self.res[g] -= v
                 self.used[g] = self.used.get(g, 0) + v
             for g, v in rec["out"].items():
+                v += 1 if (kind == "brewery" and self.has("brewing")) else 0
                 self.res[g] += v
                 self.made[g] = self.made.get(g, 0) + v
             g, v = next(iter(rec["out"].items()))
             self.fx("text", x=b.x, y=b.y - b.h / 2 - 6, text=f"+{v} {g}", color=(230, 210, 160), ttl=0.9)
 
+    def craft_mult(self, kind):
+        if kind in ("sawmill", "brickworks") and self.has("sawpits"):
+            return 1.35
+        if kind in ("pasture", "weavery") and self.has("weaving"):
+            return 1.35
+        return 1.0
+
     def wear_goods(self):
         """Dawn: tools wear out, cloth is worn, taverns pour ale."""
-        use = dict(tools=math.ceil(sum(1 for s in self.settlers if s.job != "idle") / S.TOOL_WEAR),
+        use = dict(tools=math.ceil(sum(1 for s in self.settlers if s.job != "idle") / S.TOOL_WEAR / (2 if self.has("toolmaking") else 1)),
                    cloth=math.ceil(self.pop / S.CLOTH_USE), ale=S.ALE_USE * self.count("tavern"))
         for g, v in use.items():
             v = min(v, self.res[g])
@@ -1187,7 +1219,8 @@ class World:
 
     def deplete(self, node):
         if node.kind in ("berry", "herbs"):
-            node.regrow = S.NODE_SPECS[node.kind]["regrow"] * node.max_amount * (0.5 if self.has("snares") else 1.0)
+            fast = self.has("snares") if node.kind == "berry" else self.has("herb_gardens")
+            node.regrow = S.NODE_SPECS[node.kind]["regrow"] * node.max_amount * (0.5 if fast else 1.0)
         else:
             self.nodes.remove(node)
             self.fx("puff", x=node.x, y=node.y)
@@ -1220,9 +1253,10 @@ class World:
             s.timer += dt
             if s.timer >= self.farm_time / (1 + 0.25 * (farm.level - 1)) / self.skill(s):
                 s.timer = 0
-                self.res["food"] += 1
-                self.note_made("food", 1)
-                self.fx("text", x=s.x, y=s.y - 14, text="+1 food", color=(230, 200, 80), ttl=0.8)
+                crop = 2 if self.has("windmills") else 1
+                self.res["food"] += crop
+                self.note_made("food", crop)
+                self.fx("text", x=s.x, y=s.y - 14, text=f"+{crop} food", color=(230, 200, 80), ttl=0.8)
 
     def update_hunter(self, s, dt):
         lodge = self.workplace(s, "lodge")
@@ -1420,7 +1454,8 @@ class World:
         chapel_lv = max([b.level for b in self.buildings if b.kind == "chapel" and b.built] or [1])
         herbs = S.HERB_HEAL if self.res["herbs"] > 0 else 1.0
         before = best.hp
-        best.hp = min(best.max_hp, best.hp + S.HEAL_RATE * (1 + 0.3 * (chapel_lv - 1)) * herbs * self.skill(s) * dt)
+        best.hp = min(best.max_hp, best.hp + S.HEAL_RATE * (1 + 0.3 * (chapel_lv - 1)) * herbs * self.skill(s)
+                      * (1.5 if self.has("herb_gardens") else 1.0) * dt)
         if herbs > 1:
             self.herb_hp = getattr(self, "herb_hp", 0.0) + best.hp - before
             if self.herb_hp >= S.HERB_HP:
@@ -1750,7 +1785,7 @@ class World:
             spec = S.BUILDINGS[b.kind]
             foe = self.nearest_enemy(b.x, b.y, spec["range"] + self.shot_reach + 30 * (b.level - 1))
             if foe:
-                b.cooldown = spec["rate"]
+                b.cooldown = spec["rate"] * (0.65 if self.has("watchfires") else 1.0)
                 self.fx("shot", x=b.x, y=b.y - 14, x2=foe.x, y2=foe.y, ttl=0.12)
                 self.hit_enemy(foe, spec["damage"] * self.arms_bonus * self.shot_mult * (1 + 0.3 * (b.level - 1)), b.x, b.y)
 
@@ -1767,8 +1802,9 @@ class World:
         self.made_last, self.used_last = self.made, self.used   # yesterday's figures, for the economy panel
         self.made, self.used = {}, {}
         eaten = self.upkeep
-        gold = S.TAX_PER_SETTLER * self.pop + self.levels("market", lambda x: int(self.pop * (1 + 0.5 * x)))
-        gold += round(S.MERCHANT_GOLD * self.skilled("merchant"))
+        bank = 2 if self.has("banking") else 1
+        gold = S.TAX_PER_SETTLER * self.pop + bank * self.levels("market", lambda x: int(self.pop * (1 + 0.5 * x)))
+        gold += round(S.MERCHANT_GOLD * self.skilled("merchant") * bank)
         if self.has("coinage"):
             gold += self.pop
         self.res["gold"] += gold

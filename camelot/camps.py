@@ -519,7 +519,7 @@ class Rivals:
     def hit(self, c, dmg, x, y):
         if not c.alive:
             return
-        c.hp -= dmg
+        c.hp -= dmg * (3 if self.w.has("siegecraft") else 1)
         self.w.fx("slash", x=c.x + (x - c.x) * 0.4, y=c.y + (y - c.y) * 0.4, ttl=0.15)
         if c.hp <= 0:
             self.burn(c)

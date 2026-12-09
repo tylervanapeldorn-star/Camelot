@@ -162,6 +162,8 @@ class Society:
         mood += 10 if any(b.partner for b in m.bonds.values()) else 0
         mood -= m.grief * 0.5
         mood += s.cheer
+        if w.has("festivals"):
+            mood += 8
         if w.phase == "night" and w.raid_info:
             mood -= 10 * (1 - m.traits["bravery"])
         return max(0.0, min(100.0, mood))

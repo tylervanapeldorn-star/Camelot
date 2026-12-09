@@ -1,7 +1,7 @@
 """All tunable numbers live here so balancing never means digging through game logic."""
 
 SCREEN_W, SCREEN_H = 1280, 720
-WORLD_W, WORLD_H = 4000, 3000
+WORLD_W, WORLD_H = 6000, 4500
 FPS = 60
 
 TOP_BAR = 34
@@ -211,8 +211,8 @@ SCOUT_SIGHT = 260          # how close a scout must pass to spot a find
 LEADER_SIGHT = 180         # the leader spots finds too, and loots them by walking up to them
 SCOUT_SEARCH = 4.0         # seconds spent searching a find
 SCOUT_RANGE = (380, 1700)  # how far past the border scouts explore
-FINDS_START = 14           # finds scattered across the wilds at the start
-FINDS_MAX = 20
+FINDS_START = 24           # finds scattered across the wilds at the start
+FINDS_MAX = 30
 FINDS_PER_DAWN = 1         # new finds that turn up each dawn
 FIND_MIN_DIST = 850        # finds are at least this far from the hall
 # kind: weight, supplies (low, high) per resource, people (low, high)
@@ -300,7 +300,7 @@ RAID_SPAWN_DIST = 1300     # (old nightly waves; raids now come from rival camps
 # Burn a camp's great tent (send guards and archers: click the camp, Attack) to break the band.
 CAMP_COUNT = 2
 CAMP_SECOND_DAY = 4        # the second band settles on this day
-CAMP_DIST = (1250, 1600)   # how far from the hall they settle
+CAMP_DIST = (2000, 2500)   # how far from the hall they settle
 CAMP_CORE = 40             # radius of the great tent you have to burn
 CAMP_LEVELS = [            # strength needed, tent hp, garrison size, towers, land radius
     dict(name="Camp",     need=0,   hp=1500, garrison=4,  towers=0, radius=150),
@@ -426,22 +426,41 @@ CARAVAN_CHANCE = 0.7       # chance a caravan comes on a given day (from day 2)
 # ---- Tech tree -------------------------------------------------------------------
 # Research one at a time: pay up front, then it takes `time` seconds of game time.
 # branch/col place it on the tree screen; req lists techs that must be known first.
-TECH_BRANCHES = ("Industry", "Farming", "Warfare", "Civics")
+TECH_BRANCHES = ("Industry", "Farming", "Warfare", "Civics", "Crafts")
 TECHS = {
-    "axes":      dict(name="Sharpened Axes",    branch=0, col=0, tier=0, req=(),                     cost=dict(wood=30, food=10),            time=25, desc="Wood is cut 30% faster"),
-    "quarry":    dict(name="Quarrying",         branch=0, col=1, tier=1, req=("axes",),              cost=dict(wood=50, stone=20),           time=35, desc="Stone is quarried 30% faster"),
-    "baskets":   dict(name="Carts & Baskets",   branch=0, col=2, tier=1, req=("axes",),              cost=dict(wood=60),                     time=30, desc="Gatherers carry 8 instead of 5"),
-    "guilds":    dict(name="Craft Guilds",      branch=0, col=3, tier=3, req=("quarry", "baskets"),  cost=dict(wood=120, stone=120, gold=60, clay=30), time=60, desc="Buildings cost 20% less and go up 50% faster"),
-    "rotation":  dict(name="Crop Rotation",     branch=1, col=0, tier=0, req=(),                     cost=dict(wood=20, food=20),            time=25, desc="Farms grow food 40% faster"),
-    "snares":    dict(name="Snares & Trails",   branch=1, col=1, tier=1, req=("rotation",),          cost=dict(wood=40, food=20),            time=30, desc="Hunters bring back 6 food, berries regrow twice as fast"),
-    "smoking":   dict(name="Smoking & Salting", branch=1, col=2, tier=2, req=("rotation",),          cost=dict(wood=80, stone=40, gold=20),  time=45, desc="Settlers eat 25% less at dawn"),
-    "plough":    dict(name="Heavy Plough",      branch=1, col=3, tier=3, req=("smoking",),           cost=dict(wood=120, stone=60, gold=50), time=60, desc="Each farm takes 3 farmers"),
-    "spears":    dict(name="Spears & Shields",  branch=2, col=0, tier=1, req=(),                     cost=dict(wood=50, stone=20),           time=30, desc="Guards deal 30% more damage"),
-    "fletching": dict(name="Fletching",         branch=2, col=1, tier=1, req=(),                     cost=dict(wood=60, food=10),            time=30, desc="Archers and towers deal 30% more damage and reach 40 further"),
-    "drills":    dict(name="Militia Drills",    branch=2, col=2, tier=2, req=("spears",),            cost=dict(wood=60, stone=40, gold=30, iron=10), time=45, desc="Guards and archers get 40% more health, +2 guard slots"),
-    "chivalry":  dict(name="Chivalry",          branch=2, col=3, tier=4, req=("drills", "fletching"), cost=dict(stone=120, gold=120, iron=30), time=70, desc="You hit 50% harder, have 200 health and return in 5s"),
-    "tales":     dict(name="Hearth Tales",      branch=3, col=0, tier=0, req=(),                     cost=dict(food=15),                     time=20, desc="Settlers arrive 25% faster"),
-    "masonry":   dict(name="Masonry",           branch=3, col=1, tier=1, req=(),                     cost=dict(wood=20, stone=40),           time=35, desc="Buildings and walls get 50% more health, the hall 25%"),
-    "coinage":   dict(name="Coinage",           branch=3, col=2, tier=2, req=("tales",),             cost=dict(stone=30, gold=30),           time=40, desc="+1 gold per settler each dawn"),
-    "charter":   dict(name="Royal Charter",     branch=3, col=3, tier=4, req=("coinage", "masonry"), cost=dict(stone=100, gold=200, clay=40), time=70, desc="Settlement upgrades cost 25% less, +4 housing"),
+    # Industry
+    "axes":       dict(name="Sharpened Axes",   branch=0, col=0, tier=0, req=(),                       cost=dict(wood=30, food=10),            time=25, desc="Wood is cut 30% faster"),
+    "quarry":     dict(name="Quarrying",        branch=0, col=1, tier=1, req=("axes",),                cost=dict(wood=50, stone=20),           time=35, desc="Stone is quarried 30% faster"),
+    "baskets":    dict(name="Carts & Baskets",  branch=0, col=2, tier=1, req=("axes",),                cost=dict(wood=60),                     time=30, desc="Gatherers carry 8 instead of 5"),
+    "deep_mines": dict(name="Deep Mines",       branch=0, col=3, tier=2, req=("quarry",),              cost=dict(wood=80, stone=60, gold=30),  time=45, desc="Clay, iron and gold are dug 35% faster"),
+    "guilds":     dict(name="Craft Guilds",     branch=0, col=4, tier=3, req=("quarry", "baskets"),    cost=dict(wood=120, stone=120, gold=60, clay=30), time=60, desc="Buildings cost 20% less and go up 50% faster"),
+    "engineering": dict(name="Engineering",     branch=0, col=5, tier=4, req=("guilds", "deep_mines"), cost=dict(planks=40, bricks=30, gold=80, iron=20), time=70, desc="Building 40% faster again, towers and walls get 50% more health"),
+    # Farming
+    "rotation":   dict(name="Crop Rotation",    branch=1, col=0, tier=0, req=(),                       cost=dict(wood=20, food=20),            time=25, desc="Farms grow food 40% faster"),
+    "herb_gardens": dict(name="Herb Gardens",   branch=1, col=1, tier=1, req=("rotation",),            cost=dict(wood=30, food=20, herbs=5),   time=30, desc="Healers heal 50% faster, herbs regrow twice as fast"),
+    "snares":     dict(name="Snares & Trails",  branch=1, col=2, tier=1, req=("rotation",),            cost=dict(wood=40, food=20),            time=30, desc="Hunters bring back 6 food, berries regrow twice as fast"),
+    "smoking":    dict(name="Smoking & Salting", branch=1, col=3, tier=2, req=("rotation",),           cost=dict(wood=80, stone=40, gold=20),  time=45, desc="Settlers eat 25% less at dawn"),
+    "plough":     dict(name="Heavy Plough",     branch=1, col=4, tier=3, req=("smoking",),             cost=dict(wood=120, stone=60, gold=50), time=60, desc="Each farm takes 3 farmers"),
+    "windmills":  dict(name="Windmills",        branch=1, col=5, tier=4, req=("plough",),              cost=dict(planks=40, stone=100, gold=60, cloth=6), time=65, desc="Every farm harvest gives 2 food"),
+    # Warfare
+    "spears":     dict(name="Spears & Shields", branch=2, col=0, tier=1, req=(),                       cost=dict(wood=50, stone=20),           time=30, desc="Guards deal 30% more damage"),
+    "fletching":  dict(name="Fletching",        branch=2, col=1, tier=1, req=(),                       cost=dict(wood=60, food=10),            time=30, desc="Archers and towers deal 30% more damage and reach 40 further"),
+    "siegecraft": dict(name="Siegecraft",       branch=2, col=2, tier=2, req=("spears",),              cost=dict(wood=100, stone=40, iron=10), time=45, desc="Triple damage to rival camps' great tents"),
+    "drills":     dict(name="Militia Drills",   branch=2, col=3, tier=2, req=("spears",),              cost=dict(wood=60, stone=40, gold=30, iron=10), time=45, desc="Guards and archers get 40% more health, +2 guard slots"),
+    "watchfires": dict(name="Watchfires",       branch=2, col=4, tier=3, req=("fletching",),           cost=dict(wood=120, stone=80, gold=40), time=55, desc="Towers and outposts shoot 35% faster"),
+    "chivalry":   dict(name="Chivalry",         branch=2, col=5, tier=4, req=("drills", "fletching"),  cost=dict(stone=120, gold=120, iron=30), time=70, desc="You hit 50% harder, have 200 health and return in 5s"),
+    # Civics
+    "tales":      dict(name="Hearth Tales",     branch=3, col=0, tier=0, req=(),                       cost=dict(food=15),                     time=20, desc="Settlers arrive 25% faster"),
+    "masonry":    dict(name="Masonry",          branch=3, col=1, tier=1, req=(),                       cost=dict(wood=20, stone=40),           time=35, desc="Buildings and walls get 50% more health, the hall 25%"),
+    "schooling":  dict(name="Apprentices",      branch=3, col=2, tier=1, req=("tales",),               cost=dict(wood=40, food=30),            time=35, desc="People learn their jobs 50% faster"),
+    "coinage":    dict(name="Coinage",          branch=3, col=3, tier=2, req=("tales",),               cost=dict(stone=30, gold=30),           time=40, desc="+1 gold per settler each dawn"),
+    "festivals":  dict(name="Feast Days",       branch=3, col=4, tier=3, req=("coinage",),             cost=dict(food=120, gold=60, ale=10),   time=50, desc="+1 cozy for every 6 settlers, and everyone's mood +8"),
+    "charter":    dict(name="Royal Charter",    branch=3, col=5, tier=4, req=("coinage", "masonry"),   cost=dict(stone=100, gold=200, clay=40), time=70, desc="Settlement upgrades cost 25% less, +4 housing"),
+    # Crafts
+    "sawpits":    dict(name="Saw Pits & Kilns", branch=4, col=0, tier=1, req=(),                       cost=dict(wood=60, clay=10),            time=30, desc="Sawmills and brickworks work 35% faster"),
+    "trade_routes": dict(name="Trade Routes",   branch=4, col=1, tier=1, req=(),                       cost=dict(wood=40, gold=25),            time=30, desc="Caravans pay 15% more and charge 15% less"),
+    "weaving":    dict(name="Looms",            branch=4, col=2, tier=2, req=("sawpits",),             cost=dict(planks=15, wool=10),          time=40, desc="Pastures and weaveries work 35% faster"),
+    "brewing":    dict(name="Brewing",          branch=4, col=3, tier=2, req=("sawpits",),             cost=dict(planks=15, food=60),          time=40, desc="Breweries make 3 ale a batch instead of 2"),
+    "toolmaking": dict(name="Fine Tools",       branch=4, col=4, tier=3, req=("weaving",),             cost=dict(iron=25, planks=20, tools=4), time=55, desc="Tools wear out half as fast and speed work by 30%, not 20%"),
+    "banking":    dict(name="Banking",          branch=4, col=5, tier=4, req=("trade_routes", "coinage"), cost=dict(gold=250, cloth=10, bricks=20), time=70, desc="Markets and merchants bring in double gold"),
 }

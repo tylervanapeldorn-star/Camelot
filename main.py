@@ -19,8 +19,8 @@ RES_OPEN = dict(clay=1, iron=2)   # settlement tier when a resource shows in the
 TRADE_RECT = pygame.Rect(170, 50, 560, 440)
 ECON_RECT = pygame.Rect(120, 50, 660, 470)
 PICK_RECT = pygame.Rect(8, S.TOP_BAR + 22, 290, 140)
-TECH_RECT = pygame.Rect(14, 44, 1022, 580)
-BRANCH_COL = [(150, 110, 60), (150, 160, 60), (170, 70, 60), (90, 110, 170)]
+TECH_RECT = pygame.Rect(8, 40, 1264, 672)
+BRANCH_COL = [(150, 110, 60), (150, 160, 60), (170, 70, 60), (90, 110, 170), (150, 90, 160)]
 TRAIT_WORDS = dict(bravery=("brave", "timid"), diligence=("hard-working", "lazy"), sociability=("outgoing", "shy"),
                    temper=("hot-headed", "calm"), loyalty=("loyal", "fickle"), curiosity=("curious", "set in their ways"))
 DOING = dict(woodcutter="Cutting wood", builder="Building", mason="Quarrying", miner="Mining", farmer="Working the fields",
@@ -1234,7 +1234,7 @@ class Game:
     # ---------------------------------------------------------------- tech tree
     def tech_box(self, tid):
         t = S.TECHS[tid]
-        return pygame.Rect(TECH_RECT.x + 130 + t["col"] * 222, TECH_RECT.y + 70 + t["branch"] * 122, 206, 108)
+        return pygame.Rect(TECH_RECT.x + 118 + t["col"] * 188, TECH_RECT.y + 58 + t["branch"] * 118, 176, 106)
 
     def wrap(self, msg, maxw, font):
         lines, line = [], ""
@@ -1261,11 +1261,11 @@ class Game:
         self.button((r.right - 46, r.y + 12, 30, 26), "x", lambda: setattr(self, "teching", False), True, "Close (K)",
                     font=self.f)
         for i, name in enumerate(S.TECH_BRANCHES):
-            y = r.y + 70 + i * 122
-            lane = pygame.Surface((r.w - 24, 116), pygame.SRCALPHA)
+            y = r.y + 58 + i * 118
+            lane = pygame.Surface((r.w - 24, 114), pygame.SRCALPHA)
             lane.fill((*BRANCH_COL[i], 26))
             scr.blit(lane, (r.x + 12, y - 4))
-            self.text(name, (r.x + 24, y + 44), self.fb, tuple(min(255, int(c * 1.4)) for c in BRANCH_COL[i]))
+            self.text(name, (r.x + 20, y + 44), self.f, tuple(min(255, int(c * 1.4)) for c in BRANCH_COL[i]))
         for tid, t in S.TECHS.items():
             for req in t["req"]:
                 a, b = self.tech_box(req), self.tech_box(tid)
@@ -1284,9 +1284,10 @@ class Game:
             pygame.draw.rect(scr, fill, box, border_radius=6)
             pygame.draw.rect(scr, edge, box, 2 if (done or cur or avail) else 1, border_radius=6)
             pygame.draw.circle(scr, tuple(int(c * 0.6) for c in BRANCH_COL[t["branch"]]), (box.x + 20, box.y + 22), 13)
-            self.text(t["name"], (box.x + 40, box.y + 10), self.f, COL["dim"] if gated else COL["text"])
-            for i, ln in enumerate(self.wrap(t["desc"], box.w - 16, self.fs)[:2]):
-                self.text(ln, (box.x + 8, box.y + 36 + i * 15), self.fs, (120, 116, 110) if gated else (210, 205, 190))
+            nf = self.f if self.f.size(t["name"])[0] <= box.w - 44 else self.fs
+            self.text(t["name"], (box.x + 40, box.y + 10), nf, COL["dim"] if gated else COL["text"])
+            for i, ln in enumerate(self.wrap(t["desc"], box.w - 14, self.fs)[:3]):
+                self.text(ln, (box.x + 7, box.y + 33 + i * 14), self.fs, (120, 116, 110) if gated else (210, 205, 190))
             if done:
                 st, sc = "Known", COL["gold"]
             elif cur:
@@ -1299,7 +1300,9 @@ class Game:
             else:
                 st = self.cost_str(t["cost"]) + f"   {t['time']}s"
                 sc = COL["good"] if w.can_afford(t["cost"]) else COL["bad"]
-            self.text(st, (box.x + 8, box.bottom - (28 if cur else 24)), self.fs, sc)
+            while self.fs.size(st)[0] > box.w - 12 and len(st) > 4:
+                st = st[:-2].rstrip() + "…" if not st.endswith("…") else st[:-2] + "…"
+            self.text(st, (box.x + 8, box.bottom - (26 if cur else 21)), self.fs, sc)
             if not done and not cur:
                 def start(tid=tid):
                     err = T.start(tid)

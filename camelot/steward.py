@@ -49,12 +49,12 @@ class Steward:
         if w.war is not None:
             if w.war_by == "steward":
                 fighters = sum(1 for s in w.settlers if s.job in ("guard", "archer"))
-                if w.phase == "night" or w.phase_t > S.DAY_LEN * 0.8:
+                if w.phase == "night" or w.phase_t > S.DAY_LEN * 0.85:
                     w.call_off("Your fighters come home before dark.")
                 elif fighters < w.rivals.threat(w.war) * 0.8:
                     w.call_off(f"Your fighters fall back from {w.war.name}.")
             return
-        if w.phase != "day" or w.phase_t > S.DAY_LEN * 0.4 or w.tier < 2 or self.raid_soon():
+        if w.phase != "day" or w.phase_t > S.DAY_LEN * 0.3 or w.tier < 2 or self.raid_soon():
             return
         could = min(math.ceil(w.pop * (S.DEFENSE_SHARE_WAR + 0.03 * max(0, w.raid_stage()))),
                     w.job_cap("guard") + w.job_cap("archer"))

@@ -261,7 +261,7 @@ class Steward:
             out.append(("palace", "a home for the royal family"))
         if w.tier >= 3 and n("chapel") < 1:
             out.append(("chapel", "healers"))
-        if n("farm") * 2 < w.pop // 3:
+        if n("farm") * 2 < w.pop // 3 and self.food_days() < 10:      # no more fields while the stores overflow
             out.append(("farm", "food for a growing colony"))
         cozy = w.cozy["level"] if w.cozy else 1
         if w.pop >= 5 and cozy < 3 and n("garden") < 1 + w.pop // 8:

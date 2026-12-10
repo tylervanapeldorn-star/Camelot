@@ -45,3 +45,39 @@ Gather -> build huts so settlers arrive (and feed them) -> upgrade Camp > Townsh
 - camelot/tech.py: the tech tree (research state); the techs and their numbers are in settings.py, their effects in sim.py
 - camelot/steward.py: automatic jobs and building from the colony's needs
 - selftest.py: headless run for balance checks (steward plays and researches; --manual uses the scripted bot, --no-tech skips research); smoke_ui.py: render check
+
+## Browser version (what Tyler plays)
+The browser game is one self-contained HTML file built from `web/src/`. Edit the sources, never the built file.
+
+    node web/build.js             # build web/dist/Camelot.html + index.html, then play 3 headless test games
+    node web/build.js --publish   # same, then copy the builds to /mnt/project-files (share/ and camelot-web/)
+
+Needs Node and Playwright with Chromium (preinstalled in Claude's cloud sessions). The test games seed `Math.random`, let the
+steward play (upgrading the hall and researching whenever it can, like `selftest.py`) and print one line each plus
+`RESULT: n/3 reached Castle (days ...), n errors` in about a minute. Each test game replays exactly for its seed, so
+unchanged gameplay gives the same lines every time (today: all three win on day 16, pop 125/126/142, 0 errors); different
+numbers mean the game plays differently. `--publish` refuses to copy if there were errors. Other flags: `--games N`, `--days N`, `--no-test`.
+
+The sources are slices of one script, glued in order inside one `{ }` block, so they share one scope (no imports):
+
+| file | what's in it | Python twin |
+|---|---|---|
+| `page.html` | page shell, CSS, canvas; `@@GAME@@` marks where the script goes | |
+| `01_settings.js` | `S`: every tunable number | settings.py |
+| `02_core.js` | helpers, Building, Node, Find, Settler, Builder, Leader, Enemy | sim.py |
+| `03_camps.js` | rival camps: Camp, CampBuilding, Rivals | camps.py |
+| `04_social.js` | personalities and bonds: Mind, Bond, Society | social.py |
+| `05_steward.js` | Steward: auto jobs, town plan, building, walls, war | steward.py |
+| `06_trade_tech.js` | Community, Trade, Tech | trade.py, tech.py |
+| `07_world.js` | World: the whole simulation | sim.py |
+| `08_input.js` | screen layout, game state `G`, keys and mouse, drawing helpers | main.py |
+| `09_render_terrain.js` | textures, ground, minimap image, particles, figures, trees and rocks | |
+| `10_render_buildings.js` | building art, hall, sites, water | |
+| `11_render_people.js` | settlers, finds, enemies and camps, hero, lighting, `drawWorld` | |
+| `12_ui.js` | top bar, side panel, trade, build menu, economy, building/person/hero/camp cards | main.py |
+| `13_screens_loop.js` | tech tree screen, overlays, the frame loop, `window.__camelot` | main.py |
+
+Each file starts with the anchor line listed in `PARTS` in `web/build.js`; keep those lines. To add a file, add it to
+`PARTS`. If someone edited a built single file instead, `node web/build.js --import that.html` splits it back into
+`web/src` (check `git diff` afterwards). The share copy differs from `index.html` only in its title ("Camelot: From
+Nothing") and the missing search meta line. Gameplay changes should still be mirrored in the Python version.

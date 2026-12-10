@@ -425,10 +425,16 @@ else if(id==="engineering"){ for(const b of this.buildings) if(b.kind==="tower"|
       this.fx("ring",{x:s.x,y:s.y,r:22,ttl:0.6}); this.say(`${s.name} has come of age (${S.ADULT_AGE}) and is ready to work.`,"good");
     }
   }
+  wanderSpot(h,lo,hi){   // a free point round building h (not inside a building or on a blocked path cell)
+    const cells=this.blockedCells(), C=20;
+    for(let i=0;i<8;i++){ const a=rnd()*TAU, r=uniform(lo,hi), x=h.x+Math.cos(a)*r, y=h.y+Math.sin(a)*r;
+      if(this.blocking(x,y,9)===null && !cells.has(Math.floor(x/C)*100000+Math.floor(y/C))) return [x,y]; }
+    return [this.hall.x,this.hall.y+this.hall.h/2+30];
+  }
   updateChild(s,dt){   // children play near home (or the hall) and do no work
     if(dist(s.x,s.y,s.wander[0],s.wander[1])<6 || rnd()<dt*0.15){
-      const h=(s.home && this.buildings.includes(s.home))?s.home:this.hall, a=rnd()*TAU, r=h===this.hall?uniform(40,90):uniform(20,60);
-      s.wander=[h.x+Math.cos(a)*r, h.y+Math.sin(a)*r];
+      const h=(s.home && this.buildings.includes(s.home))?s.home:this.hall, lo=h===this.hall?40:20, hi=h===this.hall?90:60;
+      s.wander=this.wanderSpot(h,lo+h.w/2,hi+h.w/2);
     }
     this.move(s,s.wander[0],s.wander[1],S.SETTLER_SPEED*S.CHILD_SPEED,dt);
   }
@@ -684,8 +690,8 @@ else if(id==="engineering"){ for(const b of this.buildings) if(b.kind==="tower"|
   }
   updateIdle(s,dt){
     if(dist(s.x,s.y,s.wander[0],s.wander[1])<6 || rnd()<dt*0.05){
-      const h=(s.home && this.buildings.includes(s.home))?s.home:this.hall, a=rnd()*TAU, r=h===this.hall?uniform(40,120):uniform(26,50);
-      s.wander=[h.x+Math.cos(a)*r, h.y+Math.sin(a)*r];   // idle settlers hang around their home
+      const h=(s.home && this.buildings.includes(s.home))?s.home:this.hall, lo=h===this.hall?40:26, hi=h===this.hall?120:50;
+      s.wander=this.wanderSpot(h,lo+h.w/2,hi+h.w/2);   // idle settlers hang around their home
     }
     this.move(s,s.wander[0],s.wander[1],S.SETTLER_SPEED*0.5,dt);
   }
@@ -950,7 +956,7 @@ else if(id==="engineering"){ for(const b of this.buildings) if(b.kind==="tower"|
   watchdog(dt){
     this.home_t=Math.max(0,this.home_t-dt); this.watch_t-=dt; if(this.watch_t>0) return; this.watch_t=S.STUCK_CHECK;
     for(const e of [...this.settlers,...this.enemies]){
-      if(e.indoors) continue;
+      if(e.indoors || e.child || e.on_break){ e.anchor=[e.x,e.y]; e.walked=0; continue; }   // playing and breaks wander in circles: not a jam
       if(e.anchor && (e.walked||0)>S.STUCK_WALK && dist(e.x,e.y,e.anchor[0],e.anchor[1])<S.STUCK_NET) this.unstick(e);
       e.anchor=[e.x,e.y]; e.walked=0;
     }

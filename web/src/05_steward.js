@@ -185,7 +185,7 @@ class Steward{
     if(w.tier>=2 && fighters>=8 && w.count("mine") && w.count("weavery") && n("armorsmith")<1) out.push(["armorsmith","armor for the fighters"]);
     if(w.tier>=2 && w.leader.spouse!==null && n("palace")<1) out.push(["palace","a home for the royal family"]);
     if(w.tier>=3 && n("chapel")<1) out.push(["chapel","healers"]);
-    if(n("farm")*2<Math.floor(w.pop/3)) out.push(["farm","food for a growing colony"]);
+    if(n("farm")*2<Math.floor(w.pop/3) && this.foodDays()<10) out.push(["farm","food for a growing colony"]);
     const cz=w.cozy?w.cozy.level:1;
     if(w.pop>=5 && cz<3 && n("garden")<1+Math.floor(w.pop/8)) out.push(["garden","your people need comfort"]);
     if(w.tier>=1 && cz<3 && n("well")<1+Math.floor(w.pop/20)) out.push(["well","a place to gather"]);

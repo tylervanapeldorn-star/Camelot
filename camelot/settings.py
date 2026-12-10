@@ -568,6 +568,19 @@ DEMAND_RECOVERY = 0.5      # each dawn, demand moves this share of the way back 
 NEIGHBOUR_COUNT = 3
 NEIGHBOUR_NAMES = ("Ashford", "Brackenmoor", "Cairnwick", "Dunmere", "Elmstead", "Fernhollow",
                    "Greywater", "Harrowgate", "Ivybridge", "Kestrel Hill")
+STANDINGS = ((0, "Wary"), (30, "Neutral"), (50, "Friendly"), (75, "Trusted"), (90, "Allied"))   # by relations 0-100
+NEGLECT_DAYS = 3           # days without trade before relations slip...
+NEGLECT_LOSS = 1           # ...by this much each dawn (never below NEGLECT_FLOOR)
+NEGLECT_FLOOR = 15
+STOCK_REFILL = 0.4         # each dawn a neighbour's stock of a good recovers this share of the way to its full shelf
+STOCK_PER_SIZE = 1.0       # full shelf = size x this x how plentiful the good is there
+TRADER_RELATION = 60       # caravans from friends this warm bring a settler (two from ALLIED_RELATION)
+ALLIED_RELATION = 85
+CONTRACT_CHANCE = 0.35     # per dawn, per neighbour with no standing order (from Village)
+CONTRACT_DAYS = 4          # days to fill an order
+CONTRACT_MARGIN = (1.4, 1.9)   # reward = goods' base value x this
+CONTRACT_REL = 8           # relations gained for filling an order, lost (x0.5) for letting it lapse
+CONTRACT_GOODS = ("wood", "stone", "food", "clay", "iron", "planks", "bricks", "tools", "wool", "cloth", "ale", "bows", "weapons", "armor")
 CARAVAN_STAY = 50          # seconds a caravan waits at your hall
 CARAVAN_CHANCE = 0.7       # chance a caravan comes on a given day (from day 2)
 

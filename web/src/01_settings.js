@@ -214,6 +214,12 @@ const S = {
   BUY_MARKUP:1.3, TRADE_LOT:10, SATURATION:0.05, DEMAND_RECOVERY:0.5, NEIGHBOUR_COUNT:3,
   NEIGHBOUR_NAMES:["Ashford","Brackenmoor","Cairnwick","Dunmere","Elmstead","Fernhollow","Greywater","Harrowgate","Ivybridge","Kestrel Hill"],
   CARAVAN_STAY:50, CARAVAN_CHANCE:0.7,
+  STANDINGS:[[0,"Wary"],[30,"Neutral"],[50,"Friendly"],[75,"Trusted"],[90,"Allied"]],   // by relations 0-100
+  NEGLECT_DAYS:3, NEGLECT_LOSS:1, NEGLECT_FLOOR:15,   // friends you ignore for this many days slip away each dawn
+  STOCK_REFILL:0.4, STOCK_PER_SIZE:1.0,               // a neighbour's shelf refills this share a dawn; full shelf = size x this x plenty
+  TRADER_RELATION:60, ALLIED_RELATION:85,             // warm caravans bring a settler (two when allied)
+  CONTRACT_CHANCE:0.35, CONTRACT_DAYS:4, CONTRACT_MARGIN:[1.4,1.9], CONTRACT_REL:8,   // standing orders
+  CONTRACT_GOODS:["wood","stone","food","clay","iron","planks","bricks","tools","wool","cloth","ale","bows","weapons","armor"],
   // town plan (Steward.planLots): two main streets cross at the hall. Homes (and gardens, wells) stand in tidy rows
   // along the east-west street, the craft quarter lines the street north, fields the street south, a square of
   // civic buildings flanks the hall, and towers ring the border evenly

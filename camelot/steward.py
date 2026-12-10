@@ -448,6 +448,10 @@ class Steward:
         if not partners:
             return
         keep = self.keep()
+        for c in partners:                          # standing orders first, when the stores can spare them
+            k = c.contract
+            if k and w.res[k["good"]] - k["qty"] >= keep.get(k["good"], 0) and w.trade.fill(c) is None:
+                return
         surplus = [(w.res[g] - keep[g], g) for g in S.TRADE_GOODS if w.res[g] - keep[g] >= S.TRADE_LOT]
         short = [(keep[g] - w.res[g], g) for g in S.TRADE_GOODS if keep[g] - w.res[g] > 0]
         if short:

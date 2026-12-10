@@ -221,6 +221,8 @@ class Steward{
   planTrade(){
     const w=this.w, partners=w.trade.partners(); if(!partners.length) return;
     const keep=this.keep(); let sur=null, sh=null;
+    for(const c of partners){ const k=c.contract;   // standing orders first, when the stores can spare them
+      if(k && w.res[k.good]-k.qty>=(keep[k.good]||0) && w.trade.fill(c)===null) return; }
     for(const g of S.TRADE_GOODS){ const x=w.res[g]-keep[g]; if(x>=S.TRADE_LOT && (!sur||x>sur[0])) sur=[x,g]; if(x<0 && (!sh||-x>sh[0])) sh=[-x,g]; }
     if(sh){ const g=sh[1]; let c=partners[0]; for(const p of partners) if(p.buyPrice(g)<c.buyPrice(g)) c=p;
       if(w.res.crowns>=c.lotBuy(g) && w.trade.buy(c,g)===null) return; }

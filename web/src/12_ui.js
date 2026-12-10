@@ -285,19 +285,24 @@ function drawTrade(){
   const c=partners[G.trade_i], [rx,ry,rw,rh]=TRADE_RECT;
   rrect(rx,ry,rw,rh,6); ctx.fillStyle="rgba(24,22,28,.97)"; ctx.fill(); ctx.strokeStyle="#786e5a"; ctx.lineWidth=2; ctx.stroke();
   text(`Trade with ${c.name}`,rx+16,ry+12,F.fb,COL.gold);
-  text(`${c.size} people   relations ${c.relation}/100   you have ${w.res.crowns} crowns`,rx+18,ry+44,F.fs,COL.dim);
+  text(`${c.size} people   ${c.standing()} (${c.relation}/100)   you have ${w.res.crowns} crowns`,rx+18,ry+44,F.fs,COL.dim);
   if(partners.length>1){ button([rx+rw-132,ry+12,36,26],"<",()=>{G.trade_i--;},true,"Previous neighbour"); button([rx+rw-92,ry+12,36,26],">",()=>{G.trade_i++;},true,"Next neighbour"); }
   button([rx+rw-46,ry+12,30,26],"x",()=>{G.trading=false;},true,"Close (T)");
   let y=ry+72;
-  text("Good",rx+18,y,F.fs,COL.dim); text("You have",rx+120,y,F.fs,COL.dim); text(`Sell ${S.TRADE_LOT}`,rx+230,y,F.fs,COL.dim); text(`Buy ${S.TRADE_LOT}`,rx+390,y,F.fs,COL.dim);
+  text("Good",rx+18,y,F.fs,COL.dim); text("You",rx+120,y,F.fs,COL.dim); text("Theirs",rx+166,y,F.fs,COL.dim); text(`Sell ${S.TRADE_LOT}`,rx+230,y,F.fs,COL.dim); text(`Buy ${S.TRADE_LOT}`,rx+390,y,F.fs,COL.dim);
   y+=22;
   for(const g of S.TRADE_GOODS){
-    resIcon(g,rx+18,y+11); text(RES_NAME[g],rx+36,y+3,F.fs); text(`${w.res[g]}`,rx+120,y+3,F.fs);
+    resIcon(g,rx+18,y+11); text(RES_NAME[g],rx+36,y+3,F.fs); text(`${w.res[g]}`,rx+120,y+3,F.fs); text(`${c.stock[g]}`,rx+166,y+3,c.stock[g]<S.TRADE_LOT?"#c06060":COL.dim);
     const sp=c.lotSell(g), bp=c.lotBuy(g);
     button([rx+220,y,140,22],`+${sp} crowns`,()=>flash(w.trade.sell(c,g)||""),w.res[g]>=1,`Sell up to ${S.TRADE_LOT} ${g}`,false,F.fs);
-    button([rx+380,y,140,22],`-${bp} crowns`,()=>flash(w.trade.buy(c,g)||""),w.res.crowns>=bp,`Buy ${S.TRADE_LOT} ${g}`,false,F.fs);
+    button([rx+380,y,140,22],`-${bp} crowns`,()=>flash(w.trade.buy(c,g)||""),w.res.crowns>=bp && c.stock[g]>=S.TRADE_LOT,`Buy ${S.TRADE_LOT} ${g}`,false,F.fs);
     y+=25;
   }
+  const k=c.contract;
+  if(k){ const left=Math.max(0,k.due-w.day+1), have=w.res[k.good]>=k.qty;
+    text(`Order: ${k.qty} ${k.good} for ${k.reward} crowns (${left} day${left===1?"":"s"} left)`,rx+18,ry+rh-84,F.fs,have?COL.gold:COL.dim);
+    button([rx+rw-146,ry+rh-90,130,24],"Fill order",()=>flash(w.trade.fill(c)||"Order filled"),have,`Hand over ${k.qty} ${k.good}`,false,F.fs); }
+  else text(`${c.name} has no order for you right now.`,rx+18,ry+rh-84,F.fs,COL.dim);
   text(w.trade.has_market?"Your Market trades with every neighbour.":`The caravan leaves in ${Math.max(0,Math.floor(w.trade.caravan.stay))}s. A Market lets you trade any time.`,rx+18,ry+rh-44,F.fs,COL.dim);
   text("Prices fall as you flood a market and recover each dawn. Trade improves relations.",rx+18,ry+rh-26,F.fs,COL.dim);
 }

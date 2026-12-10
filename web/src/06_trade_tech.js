@@ -6,8 +6,11 @@ class Community{
   constructor(name,angle){
     this.name=name; this.angle=angle; this.size=20+Math.floor(rnd()*51); this.relation=25+Math.floor(rnd()*26);
     this.home={}; for(const g of S.TRADE_GOODS) this.home[g]=Math.round(uniform(0.6,1.5)*100)/100;
-    this.demand={...this.home}; this.traded=0;
+    this.demand={...this.home}; this.traded=0; this.last_trade=0; this.contract=null;
+    this.cap={}; for(const g of S.TRADE_GOODS) this.cap[g]=Math.max(S.TRADE_LOT,Math.floor(this.size*S.STOCK_PER_SIZE*(1.7-this.home[g])));   // the shelf: more of what they have plenty of
+    this.stock={...this.cap};
   }
+  standing(){ let n=S.STANDINGS[0][1]; for(const [lo,nm] of S.STANDINGS) if(this.relation>=lo) n=nm; return n; }
   priceFactor(){ return 0.9+0.2*this.relation/100; }
   merchants(){ return this.world?this.world.merchant_mult:0; }
   sellPrice(g){ return S.BASE_PRICE[g]*this.demand[g]*this.priceFactor()*(1+this.merchants()); }
@@ -27,19 +30,41 @@ class Trade{
   sell(c,g){
     const w=this.w; if(!this.partners().includes(c)) return "No one to trade with";
     const n=Math.min(S.TRADE_LOT,Math.floor(w.res[g])); if(n<=0) return `No ${g} to sell`;
-    const crowns=Math.max(1,Math.round(c.sellPrice(g)*n)); w.res[g]-=n; w.res.crowns+=crowns; c.demand[g]*=1-S.SATURATION;
+    const crowns=Math.max(1,Math.round(c.sellPrice(g)*n)); w.res[g]-=n; w.res.crowns+=crowns; c.stock[g]=Math.min(c.cap[g]*2,c.stock[g]+n); c.demand[g]*=1-S.SATURATION;
     this.done(c,crowns,`sold ${n} ${g} to ${c.name} for ${crowns} crowns`); return null;
   }
   buy(c,g){
     const w=this.w; if(!this.partners().includes(c)) return "No one to trade with";
-    const crowns=c.lotBuy(g); if(w.res.crowns<crowns) return "Not enough crowns";
-    w.res.crowns-=crowns; w.res[g]+=S.TRADE_LOT; c.demand[g]*=1+S.SATURATION;
+    const crowns=c.lotBuy(g); if(c.stock[g]<S.TRADE_LOT) return `${c.name} has no ${g} to spare`; if(w.res.crowns<crowns) return "Not enough crowns";
+    w.res.crowns-=crowns; w.res[g]+=S.TRADE_LOT; c.stock[g]-=S.TRADE_LOT; c.demand[g]*=1+S.SATURATION;
     this.done(c,crowns,`bought ${S.TRADE_LOT} ${g} from ${c.name} for ${crowns} crowns`); return null;
   }
-  done(c,crowns,text){ c.traded+=crowns; c.relation=Math.min(100,c.relation+1); this.ledger.push([this.w.time,text]); if(this.ledger.length>60) this.ledger.shift(); }
+  // standing orders: a neighbour asks for goods by a day; crowns, warmer relations when filled
+  contractError(c){ const k=c.contract; if(!k) return "No order"; if(!this.partners().includes(c)) return "No one to trade with"; if(this.w.res[k.good]<k.qty) return `Needs ${k.qty} ${k.good}`; return null; }
+  fill(c){
+    const e=this.contractError(c); if(e) return e; const w=this.w, k=c.contract;
+    w.res[k.good]-=k.qty; w.res.crowns+=k.reward; c.relation=Math.min(100,c.relation+S.CONTRACT_REL); c.last_trade=w.day; c.contract=null;
+    c.stock[k.good]=Math.min(c.cap[k.good]*2,c.stock[k.good]+k.qty); w.stats.orders=(w.stats.orders||0)+1;
+    w.say(`${c.name}'s order is filled: +${k.reward} crowns.`,"good"); this.ledger.push([w.time,`filled ${c.name}'s order of ${k.qty} ${k.good} for ${k.reward} crowns`]); return null;
+  }
+  newContract(c){
+    const w=this.w, goods=S.CONTRACT_GOODS.filter(g=>c.home[g]>=1.0), pool=goods.length?goods:S.CONTRACT_GOODS, g=pool[Math.floor(rnd()*pool.length)];
+    let qty=Math.max(10,Math.round(c.size*uniform(0.3,0.7)/5)*5); if(S.BASE_PRICE[g]>=8) qty=Math.max(5,Math.floor(qty/4));
+    const reward=Math.max(10,Math.round(S.BASE_PRICE[g]*qty*uniform(S.CONTRACT_MARGIN[0],S.CONTRACT_MARGIN[1])*c.priceFactor()));
+    c.contract={good:g,qty,reward,due:w.day+S.CONTRACT_DAYS}; w.say(`${c.name} wants ${qty} ${g} within ${S.CONTRACT_DAYS} days for ${reward} crowns.`,"info");
+  }
+  done(c,crowns,text){ c.traded+=crowns; c.last_trade=this.w.day; c.relation=Math.min(100,c.relation+1); this.ledger.push([this.w.time,text]); if(this.ledger.length>60) this.ledger.shift(); }
   dawn(){
-    for(const c of this.communities) for(const g of S.TRADE_GOODS) c.demand[g]+=(c.home[g]-c.demand[g])*S.DEMAND_RECOVERY;
-    const w=this.w; this.caravan_at=(w.day>=2 && rnd()<S.CARAVAN_CHANCE)?uniform(10,S.DAY_LEN*0.5):null;
+    const w=this.w;
+    for(const c of this.communities){
+      for(const g of S.TRADE_GOODS){ c.demand[g]+=(c.home[g]-c.demand[g])*S.DEMAND_RECOVERY; if(c.stock[g]<c.cap[g]) c.stock[g]+=Math.round((c.cap[g]-c.stock[g])*S.STOCK_REFILL); }
+      if(w.day-c.last_trade>S.NEGLECT_DAYS && c.relation>S.NEGLECT_FLOOR) c.relation-=S.NEGLECT_LOSS;   // friends you ignore drift away
+      const k=c.contract;
+      if(k && w.day>k.due){ c.contract=null; c.relation=Math.max(0,c.relation-Math.floor(S.CONTRACT_REL/2)); w.say(`${c.name}'s order for ${k.qty} ${k.good} lapsed.`,"bad"); }
+      else if(!k && w.tier>=1 && rnd()<S.CONTRACT_CHANCE) this.newContract(c);
+    }
+    const warmth=this.communities.reduce((a,c)=>a+c.relation,0)/(100*this.communities.length), chance=Math.min(0.95,S.CARAVAN_CHANCE+0.3*warmth);   // warm neighbours visit more
+    this.caravan_at=(w.day>=2 && rnd()<chance)?uniform(10,S.DAY_LEN*0.5):null;
   }
   update(dt){
     const w=this.w;
@@ -50,7 +75,11 @@ class Trade{
     }
     const cv=this.caravan; if(!cv) return;
     const h=w.hall, a=cv.community.angle;
-    if(cv.state==="arriving"){ if(w.move(cv,h.x+Math.cos(a)*(h.w/2+50),h.y+Math.sin(a)*(h.h/2+50),70,dt)) cv.state="trading"; }
+    if(cv.state==="arriving"){ const sx=h.x+Math.cos(a)*(h.w/2+50), sy=h.y+Math.sin(a)*(h.h/2+50);
+      if(w.move(cv,sx,sy,70,dt)){ cv.state="trading"; const c=cv.community;
+        const n=Math.min(c.relation>=S.ALLIED_RELATION?2:(c.relation>=S.TRADER_RELATION?1:0),Math.max(0,w.housing-w.pop));
+        for(let i=0;i<n;i++) w.addSettler(sx,sy);   // friends send people to settle
+        if(n) w.say(`${c.name} (${c.standing()}) sends ${n} settler${n>1?"s":""} with the caravan.`,"good"); } }
     else if(cv.state==="trading"){ cv.stay-=dt; if(cv.stay<=0 || w.phase==="night" || w.nearestEnemy(cv.x,cv.y,200)){ cv.state="leaving"; w.say(`The ${cv.community.name} caravan moves on.`,"info"); } }
     else if(w.move(cv,h.x+Math.cos(a)*1600,h.y+Math.sin(a)*1600,90,dt) || cv.x<0||cv.y<0||cv.x>S.WORLD_W||cv.y>S.WORLD_H) this.caravan=null;
   }

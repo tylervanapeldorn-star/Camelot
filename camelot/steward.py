@@ -261,7 +261,7 @@ class Steward:
             out.append(("palace", "a home for the royal family"))
         if w.tier >= 3 and n("chapel") < 1:
             out.append(("chapel", "healers"))
-        if n("farm") * 2 < w.pop // 3:
+        if n("farm") * 2 < w.pop // 3 and self.food_days() < 10:      # no more fields while the stores overflow
             out.append(("farm", "food for a growing colony"))
         cozy = w.cozy["level"] if w.cozy else 1
         if w.pop >= 5 and cozy < 3 and n("garden") < 1 + w.pop // 8:
@@ -448,6 +448,10 @@ class Steward:
         if not partners:
             return
         keep = self.keep()
+        for c in partners:                          # standing orders first, when the stores can spare them
+            k = c.contract
+            if k and w.res[k["good"]] - k["qty"] >= keep.get(k["good"], 0) and w.trade.fill(c) is None:
+                return
         surplus = [(w.res[g] - keep[g], g) for g in S.TRADE_GOODS if w.res[g] - keep[g] >= S.TRADE_LOT]
         short = [(keep[g] - w.res[g], g) for g in S.TRADE_GOODS if keep[g] - w.res[g] > 0]
         if short:

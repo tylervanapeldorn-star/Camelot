@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Camelot prototype</title>
+<meta name="claude:search" content="A playable browser prototype of Camelot, a medieval settlement-building and defense game. You walk a leader around a top-down map, gather wood, stone and food, place huts, farms, walls and towers, assign settlers to jobs and hold off rival camps that grow, expand and send warbands at you, or burn them. Grow a camp into a township, village, town, stronghold and finally a castle. A colony sim and tower-defense hybrid drawn in simple shapes on a canvas.">
+<style>
+/* VOICE: a faithful prototype port, the game is the whole page
+   IDEA: a game cabinet, dark frame around the play field
+   PICTURE: the canvas itself, scaled to fit
+   COLOUR and TYPE: the prototype's own grass greens and dark UI; system sans
+   LAYOUT: canvas centred, letterboxed, one small hint line below */
+:root{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;background:#141218;color:#ebe6d7;font:14px/1.4 "DejaVu Sans",Arial,sans-serif;overflow:hidden}
+#wrap{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;padding:8px}
+canvas{display:block;max-width:100%;max-height:calc(100% - 26px);aspect-ratio:16/9;width:auto;height:auto;background:#1e1c22;border-radius:6px;box-shadow:0 10px 40px #0009;outline:none;cursor:crosshair;image-rendering:auto}
+#hint{color:#a09b91;font-size:13px;text-align:center}
+</style>
+</head>
+<body>
+<div id="wrap">
+<canvas id="c" width="1280" height="720" tabindex="0"></canvas>
+<div id="hint">Click the game to focus it, then use the keyboard. Best on a desktop browser.</div>
+</div>
+<script>
+{
+@@GAME@@
+}
+</script>
+</body>
+</html>

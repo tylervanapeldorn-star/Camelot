@@ -1257,13 +1257,24 @@ class World:
         self.fx("ring", x=s.x, y=s.y, r=22, ttl=0.6)
         self.say(f"{s.name} has come of age ({S.ADULT_AGE}) and is ready to work.", "good")
 
+    def wander_spot(self, h, lo, hi, fallback):
+        """A free point round building h (not inside a building or on a blocked path cell); fallback if none turns up."""
+        cells = self.blocked_cells()
+        c = self.PATH_CELL
+        for _ in range(8):
+            a = self.rng.random() * math.tau
+            r = self.rng.uniform(lo, hi)
+            x, y = h.x + math.cos(a) * r, h.y + math.sin(a) * r
+            if self.blocking(x, y, 9) is None and (int(x // c), int(y // c)) not in cells:
+                return x, y
+        return fallback
+
     def update_child(self, s, dt):
         """Children play near home (or the hall) and do no work."""
         if dist(s.x, s.y, *s.wander) < 6 or self.rng.random() < dt * 0.15:
-            a = self.rng.random() * math.tau
             h = s.home if s.home is not None and s.home in self.buildings else self.hall
-            r = self.rng.uniform(20, 60) if h is not self.hall else self.rng.uniform(40, 90)
-            s.wander = (h.x + math.cos(a) * r, h.y + math.sin(a) * r)
+            lo, hi = (20, 60) if h is not self.hall else (40, 90)
+            s.wander = self.wander_spot(h, lo + h.w / 2, hi + h.w / 2, (self.hall.x, self.hall.y + self.hall.h / 2 + 30))
         self.move(s, *s.wander, S.SETTLER_SPEED * S.CHILD_SPEED, dt)
 
     def arrival_interval(self):
@@ -1703,10 +1714,9 @@ class World:
 
     def update_idle(self, s, dt):
         if dist(s.x, s.y, *s.wander) < 6 or self.rng.random() < dt * 0.05:
-            a = self.rng.random() * math.tau
             h = s.home if s.home is not None and s.home in self.buildings else self.hall
-            r = self.rng.uniform(40, 120) if h is self.hall else self.rng.uniform(26, 50)
-            s.wander = (h.x + math.cos(a) * r, h.y + math.sin(a) * r)
+            lo, hi = (40, 120) if h is self.hall else (26, 50)
+            s.wander = self.wander_spot(h, lo + h.w / 2, hi + h.w / 2, (self.hall.x, self.hall.y + self.hall.h / 2 + 30))
         self.move(s, *s.wander, S.SETTLER_SPEED * 0.5, dt)
 
     def update_gatherer(self, s, res, dt):
@@ -2202,7 +2212,8 @@ class World:
             return
         self.watch_t = S.STUCK_CHECK
         for e in self.settlers + self.enemies:
-            if getattr(e, "indoors", False):
+            if getattr(e, "indoors", False) or getattr(e, "child", False) or getattr(e, "on_break", None):
+                e.anchor, e.walked = (e.x, e.y), 0.0       # playing and breaks wander in circles: not a jam
                 continue
             anchor = getattr(e, "anchor", None)
             walked = getattr(e, "walked", 0.0)

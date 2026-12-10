@@ -23,6 +23,18 @@ class Community:
         self.home = {g: round(rng.uniform(0.6, 1.5), 2) for g in S.TRADE_GOODS}
         self.demand = dict(self.home)
         self.traded = 0                          # crowns of business done with you
+        self.last_trade = 0                      # day of the last deal
+        self.contract = None                     # standing order: dict(good, qty, reward, due)
+        # what they have on the shelf: more of what they have plenty of, scaled by their size
+        self.cap = {g: max(S.TRADE_LOT, int(self.size * S.STOCK_PER_SIZE * (1.7 - self.home[g]))) for g in S.TRADE_GOODS}
+        self.stock = dict(self.cap)
+
+    def standing(self):
+        name = S.STANDINGS[0][1]
+        for lo, n in S.STANDINGS:
+            if self.relation >= lo:
+                name = n
+        return name
 
     def price_factor(self):
         """Relations shift prices by up to 10% either way."""
@@ -94,6 +106,7 @@ class Trade:
         crowns = max(1, round(c.sell_price(good) * n))
         w.res[good] -= n
         w.res["crowns"] += crowns
+        c.stock[good] = min(c.cap[good] * 2, c.stock[good] + n)
         c.demand[good] *= 1 - S.SATURATION
         self._done(c, crowns, f"sold {n} {good} to {c.name} for {crowns} crowns")
         return None
@@ -103,27 +116,83 @@ class Trade:
         if c not in self.partners():
             return "No one to trade with"
         crowns = c.lot_buy(good)
+        if c.stock[good] < S.TRADE_LOT:
+            return f"{c.name} has no {good} to spare"
         if w.res["crowns"] < crowns:
             return "Not enough crowns"
         w.res["crowns"] -= crowns
         w.res[good] += S.TRADE_LOT
+        c.stock[good] -= S.TRADE_LOT
         c.demand[good] *= 1 + S.SATURATION
         self._done(c, crowns, f"bought {S.TRADE_LOT} {good} from {c.name} for {crowns} crowns")
         return None
 
+    # ------------------------------------------------------------ standing orders
+    def contract_error(self, c):
+        k = c.contract
+        if k is None:
+            return "No order"
+        if c not in self.partners():
+            return "No one to trade with"
+        if self.w.res[k["good"]] < k["qty"]:
+            return f"Needs {k['qty']} {k['good']}"
+        return None
+
+    def fill(self, c):
+        """Hand over a neighbour's standing order: crowns now, warmer relations, sometimes a settler too."""
+        err = self.contract_error(c)
+        if err:
+            return err
+        w, k = self.w, c.contract
+        w.res[k["good"]] -= k["qty"]
+        w.res["crowns"] += k["reward"]
+        c.relation = min(100, c.relation + S.CONTRACT_REL)
+        c.last_trade = w.day
+        c.contract = None
+        c.stock[k["good"]] = min(c.cap[k["good"]] * 2, c.stock[k["good"]] + k["qty"])
+        w.stats["orders"] = w.stats.get("orders", 0) + 1
+        w.say(f"{c.name}'s order is filled: +{k['reward']} crowns.", "good")
+        self.ledger.append((w.time, f"filled {c.name}'s order of {k['qty']} {k['good']} for {k['reward']} crowns"))
+        return None
+
+    def new_contract(self, c):
+        w = self.w
+        goods = [g for g in S.CONTRACT_GOODS if c.home[g] >= 1.0]      # they ask for what they lack
+        g = w.rng.choice(goods or list(S.CONTRACT_GOODS))
+        qty = max(10, int(round(c.size * w.rng.uniform(0.3, 0.7) / 5.0) * 5))
+        if S.BASE_PRICE[g] >= 8:
+            qty = max(5, qty // 4)                  # tools, arms: a few at a time
+        reward = max(10, round(S.BASE_PRICE[g] * qty * w.rng.uniform(*S.CONTRACT_MARGIN) * c.price_factor()))
+        c.contract = dict(good=g, qty=qty, reward=reward, due=w.day + S.CONTRACT_DAYS)
+        w.say(f"{c.name} wants {qty} {g} within {S.CONTRACT_DAYS} days for {reward} crowns.", "info")
+
     def _done(self, c, crowns, text):
         c.traded += crowns
+        c.last_trade = self.w.day
         c.relation = min(100, c.relation + 1)
         self.ledger.append((self.w.time, text))
         del self.ledger[:-60]
 
     # ------------------------------------------------------------ time
     def dawn(self):
+        w = self.w
         for c in self.communities:
             for g in S.TRADE_GOODS:
                 c.demand[g] += (c.home[g] - c.demand[g]) * S.DEMAND_RECOVERY
-        w = self.w
-        if w.day >= 2 and w.rng.random() < S.CARAVAN_CHANCE:
+                c.stock[g] += int(round((c.cap[g] - c.stock[g]) * S.STOCK_REFILL)) if c.stock[g] < c.cap[g] else 0
+            if w.day - c.last_trade > S.NEGLECT_DAYS and c.relation > S.NEGLECT_FLOOR:
+                c.relation -= S.NEGLECT_LOSS               # friends you ignore drift away
+            k = c.contract
+            if k and w.day > k["due"]:
+                c.contract = None
+                c.relation = max(0, c.relation - S.CONTRACT_REL // 2)
+                w.say(f"{c.name}'s order for {k['qty']} {k['good']} lapsed.", "bad")
+            elif k is None and w.tier >= 1 and w.rng.random() < S.CONTRACT_CHANCE:
+                self.new_contract(c)
+        # warm neighbours send caravans more often
+        warmth = sum(c.relation for c in self.communities) / (100.0 * len(self.communities))
+        chance = min(0.95, S.CARAVAN_CHANCE + 0.3 * warmth)
+        if w.day >= 2 and w.rng.random() < chance:
             self.caravan_at = w.rng.uniform(10, S.DAY_LEN * 0.5)
         else:
             self.caravan_at = None
@@ -147,6 +216,13 @@ class Trade:
         if cv.state == "arriving":
             if w.move(cv, *spot, 70, dt):
                 cv.state = "trading"
+                c = cv.community
+                n = 2 if c.relation >= S.ALLIED_RELATION else (1 if c.relation >= S.TRADER_RELATION else 0)
+                n = min(n, max(0, w.housing - w.pop))
+                for _ in range(n):                       # friends send people to settle
+                    w.add_settler(spot[0], spot[1])
+                if n:
+                    w.say(f"{c.name} ({c.standing()}) sends {n} settler{'s' if n > 1 else ''} with the caravan.", "good")
         elif cv.state == "trading":
             cv.stay -= dt
             if cv.stay <= 0 or w.phase == "night" or w.nearest_enemy(cv.x, cv.y, 200):
